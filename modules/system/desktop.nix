@@ -49,6 +49,10 @@
         powerOnBoot = false;
       };
 
+      # Keep the Intel BT controller out of USB runtime suspend; idle
+      # autosuspend is a common cause of headset link drops.
+      boot.kernelParams = lib.optional config.var.features.bluetooth "btusb.enable_autosuspend=0";
+
       # Browser Enterprise Policies (System-wide for Chromium/Helium)
       environment.etc = {
         "chromium/policies/managed/helium.json".text = builtins.toJSON {

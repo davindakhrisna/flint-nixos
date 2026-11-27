@@ -52,6 +52,7 @@
           bubblewrap
           jq
           lazydocker
+          pgadmin4-desktopmode
         ];
       };
     };
