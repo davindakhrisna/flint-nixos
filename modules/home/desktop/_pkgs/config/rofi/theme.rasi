@@ -107,7 +107,6 @@ element {
     enabled: true;
     spacing: 12px;
     padding: 8px 12px;
-    border-color: transparent;
     border-radius: 0px;
     background-color: transparent;
     text-color: var(foreground);
@@ -132,19 +131,16 @@ element normal.active {
 element selected.normal {
     background-color: var(selected-background);
     text-color: var(selected-foreground);
-    border-color: var(accent-color);
 }
 
 element selected.urgent {
     background-color: var(base07);
     text-color: var(base00);
-    border-color: var(accent-color);
 }
 
 element selected.active {
     background-color: var(selected-background);
     text-color: var(accent-color);
-    border-color: var(accent-color);
 }
 
 element-icon {

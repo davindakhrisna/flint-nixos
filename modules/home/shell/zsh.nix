@@ -7,7 +7,8 @@
   }: {
     home.sessionVariables = {
       COLORTERM = "truecolor";
-      MANPAGER = "bat -l man -p";
+      MANPAGER = "sh -c 'col -bx | bat -l man -p'";
+      MANROFFOPT = "-c";
     };
 
     programs.fzf = {
@@ -22,6 +23,20 @@
         "--border"
         "--inline-info"
       ];
+      colors = {
+        "bg+" = "#1a1a1a";
+        bg = "#000000";
+        spinner = "#ffffff";
+        hl = "#ef4444";
+        fg = "#f5f5f5";
+        header = "#ffffff";
+        info = "#ffffff";
+        pointer = "#ffffff";
+        marker = "#22c55e";
+        "fg+" = "#ffffff";
+        prompt = "#ffffff";
+        "hl+" = "#f87171";
+      };
       historyWidget.options = [
         "--sort"
         "--exact"
@@ -74,7 +89,6 @@
         # Change default
         vim = "nvim";
         vi = "nvim";
-        ssh = "kitten ssh";
         mkdir = "mkdir -p";
         nix-shell = "nix-shell --command zsh";
         diff = "diff --color=auto";
@@ -85,7 +99,7 @@
         start-hyprland = "${config.home.profileDirectory}/bin/start-hyprland";
         ncdu-clean = "ncdu ~";
 
-        notes = "nvim ~/Notes/index.md --cmd 'cd ~/notes' -c ':lua Snacks.picker.smart()'";
+        notes = "nvim ~/Notes/index.md --cmd 'cd ~/Notes' -c ':lua Snacks.picker.smart()'";
 
         # Git
         g = "lazygit";
@@ -140,19 +154,20 @@
           }
         '')
         ''
-          # Static OLED Monochrome Colors for FZF & Shell
-          export FZF_DEFAULT_OPTS=" \
-          --color=bg+:#1a1a1a,bg:#000000,spinner:#ffffff,hl:#ef4444 \
-          --color=fg:#f5f5f5,header:#ffffff,info:#ffffff,pointer:#ffffff \
-          --color=marker:#22c55e,fg+:#ffffff,prompt:#ffffff,hl+:#f87171 \
-          --height 45% --layout=reverse --border --inline-info"
+          function ssh {
+            if [[ -n "''${KITTY_WINDOW_ID:-}" ]] && command -v kitten >/dev/null 2>&1; then
+              kitten ssh "$@"
+            else
+              command ssh "$@"
+            fi
+          }
 
           # Modern CLI Tool Reminders
           unalias cd cat ls df grep find 2>/dev/null || true
 
           _hint() {
-            if [[ -o interactive || -t 1 || -t 2 ]]; then
-              echo -e "\033[1;33m💡 [Tip]\033[0m Use \033[1;36m$1\033[0m instead of \033[1;31m$2\033[0m"
+            if [[ -o interactive && -t 1 && -t 2 ]]; then
+              echo -e "\033[1;33m💡 [Tip]\033[0m Use \033[1;36m$1\033[0m instead of \033[1;31m$2\033[0m" >&2
             fi
           }
 
@@ -216,7 +231,7 @@
           alias -g ND=">/dev/null"
           alias -g NUL=">/dev/null 2>&1"
 
-          autoload zmv # Mv for multiple files
+          autoload -Uz zmv # Mv for multiple files
 
           zstyle ':completion:*' menu select
           zstyle ':completion:*' matcher-list 'm:{a-z}={A-Za-z}'

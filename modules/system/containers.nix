@@ -28,7 +28,6 @@ _: {
     systemd.services = lib.mkMerge [
       (lib.mkIf config.var.features.docker {
         docker = {
-          # Slow boot I/O can exceed dockerd's managed-containerd startup timeout.
           unitConfig.StartLimitIntervalSec = 0;
           serviceConfig.RestartSec = "30s";
         };

@@ -1,5 +1,9 @@
 {
-  flake.homeModules.desktop = {lib, ...}: {
+  flake.homeModules.desktop = {
+    lib,
+    pkgs,
+    ...
+  }: {
     imports = [
       ./_pkgs/base.nix
       ./_pkgs/hyprland.nix
@@ -10,9 +14,10 @@
     ];
 
     home.activation.reloadDesktop = lib.hm.dag.entryAfter ["writeBoundary" "reloadSystemd"] ''
-      if [[ -z "''${DRY_RUN_CMD:-}" ]]; then
+      if [[ ! -v DRY_RUN ]] && [[ -n "''${XDG_RUNTIME_DIR:-}" ]] && [[ -S "''${XDG_RUNTIME_DIR}/bus" ]]; then
         if [[ -x "$HOME/.config/hypr/scripts/reload-desktop.sh" ]]; then
-          $HOME/.config/hypr/scripts/reload-desktop.sh || true
+          PATH="${lib.makeBinPath [pkgs.coreutils pkgs.libnotify pkgs.procps pkgs.systemd]}:$PATH" \
+            "$HOME/.config/hypr/scripts/reload-desktop.sh" || true
         fi
       fi
     '';

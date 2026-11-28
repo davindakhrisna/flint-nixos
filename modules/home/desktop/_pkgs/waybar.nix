@@ -30,7 +30,10 @@ in {
   ];
 
   xdg.configFile."waybar" = {
-    source = ./config/waybar;
+    source = lib.cleanSourceWith {
+      src = ./config/waybar;
+      filter = path: _type: !(lib.hasInfix "/shim" path);
+    };
     recursive = true;
     force = true;
   };

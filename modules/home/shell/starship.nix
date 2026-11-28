@@ -55,7 +55,7 @@
 
         python = {
           symbol = "󰌠 ";
-          format = "via [(\${symbol}\${pyenv_prefix}(\${version} )(\(\$virtualenv\) ))](bold yellow)";
+          format = "via [(\${symbol}\${pyenv_prefix}(\${version} )(\\(\$virtualenv\\) ))](bold yellow)";
         };
 
         golang = {

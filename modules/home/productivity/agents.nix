@@ -81,87 +81,46 @@
           echo "Warning: Antigravity installation failed or was skipped" >&2
         fi
 
-        npm install -g --prefix "$HOME/.local" --force @deepseek-ai/dsh @deepseek-harness-tui/dsh-tui
+        if npm install -g --prefix "$HOME/.local" --force @deepseek-ai/dsh @deepseek-harness-tui/dsh-tui; then
+          "${dshPkgs.patchDsh}/bin/dsh-patch"
 
-        while read -r target; do
-          if ! grep -q "expose-internals" "$target"; then
-            cat << 'EOF' > "$target"
-        "use strict";
-        var __importDefault = (this && this.__importDefault) || function (mod) {
-            return (mod && mod.__esModule) ? mod : { "default": mod };
-        };
-        Object.defineProperty(exports, "__esModule", { value: true });
-        exports.requireBuiltin = requireBuiltin;
-        exports.isAllowedInternalId = isAllowedInternalId;
-        exports.getBindingInfo = getBindingInfo;
-        const node_path_1 = __importDefault(require("node:path"));
-
-        let api = null;
-        function getApi() {
-            if (!api) {
-                const { createEntryApi } = require('node-addon-native-custom-loader');
-                api = createEntryApi(node_path_1.default.resolve(__dirname, '..'));
-            }
-            return api;
-        }
-
-        function requireBuiltin(moduleId) {
-            try {
-                return require(moduleId);
-            } catch {
-                return getApi().requireBuiltin(moduleId);
-            }
-        }
-        function isAllowedInternalId(moduleId) {
-            return typeof moduleId === 'string' && (moduleId.startsWith('internal/') || !moduleId.includes('/'));
-        }
-        function getBindingInfo() {
-            try {
-                return getApi().getBindingInfo();
-            } catch {
-                return { mode: 'napi', product: 'require-builtin', backend: 'expose-internals', abi: 'native' };
-            }
-        }
-        exports.default = {
-            requireBuiltin,
-            isAllowedInternalId,
-            getBindingInfo,
-        };
+          dsh_bin="$HOME/.local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js"
+          if [[ -f "$dsh_bin" ]]; then
+            # Write a regular launcher script (not a /nix/store symlink) using $basedir
+            # so dsh-tui's resolveLauncherPath() resolves @deepseek-ai/dsh cleanly.
+            rm -f "$HOME/.local/bin/dsh"
+            cat > "$HOME/.local/bin/dsh" <<'EOF'
+        #!/usr/bin/env bash
+        basedir=$(dirname "$0")
+        : "$basedir/../lib/node_modules/@deepseek-ai/dsh/lib/bin.js"
+        exec "${dshPkgs.dsh}/bin/dsh" "$@"
         EOF
+            chmod +x "$HOME/.local/bin/dsh"
           fi
-        done < <(find "$HOME/.local/lib" "$HOME/.dsh" -path "*/node-addon-require-builtin/lib/index.js" 2>/dev/null || true)
 
-        while read -r tui_js; do
-          sed -i 's/spawn(process\.execPath, \[entry,/spawn(process.execPath, ["--expose-internals", entry,/g' "$tui_js"
-          sed -i 's/spawn(process\.execPath, \[profileBin,/spawn(process.execPath, ["--expose-internals", profileBin,/g' "$tui_js"
-        done < <(find "$HOME/.local/lib" "$HOME/.dsh" -path "*/@deepseek-harness-tui/dsh-tui/bin/dsh-tui.js" 2>/dev/null || true)
-
-        dsh_bin="$HOME/.local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js"
-        if [[ -f "$dsh_bin" ]]; then
-          rm -f "$HOME/.local/bin/dsh"
-          ln -sf "${dshPkgs.dsh}/bin/dsh" "$HOME/.local/bin/dsh"
-        fi
-
-        dsh_tui_bin="$HOME/.local/lib/node_modules/@deepseek-harness-tui/dsh-tui/bin/dsh-tui.js"
-        if [[ -f "$dsh_tui_bin" ]]; then
-          for cmd in dsh-tui dst; do
-            rm -f "$HOME/.local/bin/$cmd"
-            ln -sf "${dshPkgs.dshTui}/bin/$cmd" "$HOME/.local/bin/$cmd"
-          done
-        fi
-
-        # Keep dsh-tui profile in sync with the global launcher version
-        tui_pkg="$HOME/.local/lib/node_modules/@deepseek-harness-tui/dsh-tui/package.json"
-        profile_pkg="$HOME/.dsh/profiles/dsh-tui/node_modules/@deepseek-harness-tui/dsh-tui/package.json"
-        if [[ -x "$HOME/.local/bin/dsh" ]] && [[ -f "$tui_pkg" ]]; then
-          tui_version=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version)' "$tui_pkg")
-          profile_version=""
-          if [[ -f "$profile_pkg" ]]; then
-            profile_version=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version)' "$profile_pkg")
+          dsh_tui_bin="$HOME/.local/lib/node_modules/@deepseek-harness-tui/dsh-tui/bin/dsh-tui.js"
+          if [[ -f "$dsh_tui_bin" ]]; then
+            rm -f "$HOME/.local/bin/dsh-tui" "$HOME/.local/bin/dst"
+            ln -sf "${dshPkgs.dshTui}/bin/dsh-tui" "$HOME/.local/bin/dsh-tui"
+            ln -sf "${dshPkgs.dst}/bin/dst" "$HOME/.local/bin/dst"
           fi
-          if [[ "$profile_version" != "$tui_version" ]]; then
-            "$HOME/.local/bin/dsh" plugin --profile dsh-tui add "@deepseek-harness-tui/dsh-tui@$tui_version" || true
+
+          # Keep dsh-tui profile in sync with the global launcher version
+          tui_pkg="$HOME/.local/lib/node_modules/@deepseek-harness-tui/dsh-tui/package.json"
+          profile_pkg="$HOME/.dsh/profiles/dsh-tui/node_modules/@deepseek-harness-tui/dsh-tui/package.json"
+          if [[ -x "$HOME/.local/bin/dsh" ]] && [[ -f "$tui_pkg" ]]; then
+            tui_version=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version)' "$tui_pkg")
+            profile_version=""
+            if [[ -f "$profile_pkg" ]]; then
+              profile_version=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version)' "$profile_pkg")
+            fi
+            if [[ "$profile_version" != "$tui_version" ]]; then
+              "$HOME/.local/bin/dsh" plugin --profile dsh-tui add "@deepseek-harness-tui/dsh-tui@$tui_version" || true
+              "${dshPkgs.patchDsh}/bin/dsh-patch"
+            fi
           fi
+        else
+          echo "Warning: DeepSeek Harness npm update failed or was skipped" >&2
         fi
       '';
     };
@@ -209,7 +168,7 @@
         };
 
         activation.updateAiTools = lib.hm.dag.entryAfter ["reloadSystemd"] ''
-          if [[ -z "''${DRY_RUN_CMD:-}" ]] && [[ -n "''${XDG_RUNTIME_DIR:-}" ]] && [[ -S "''${XDG_RUNTIME_DIR}/bus" ]]; then
+          if [[ ! -v DRY_RUN ]] && [[ -n "''${XDG_RUNTIME_DIR:-}" ]] && [[ -S "''${XDG_RUNTIME_DIR}/bus" ]]; then
             ${pkgs.systemd}/bin/systemctl --user start --no-block update-ai-tools.service || true
           fi
         '';

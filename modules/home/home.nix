@@ -25,8 +25,7 @@
         # Xwayland compatibility cache. Hyprland remains the only session.
         XCOMPOSECACHE = "$HOME/.cache/X11/compose";
 
-        # Shell & tool history / configs
-        HISTFILE = "$HOME/.local/state/bash/history";
+        # Tool configs
         WGETRC = "$HOME/.config/wgetrc";
         DOCKER_CONFIG = "$HOME/.config/docker";
       };
@@ -42,13 +41,9 @@
       };
 
       # Prevent Home Manager from linking legacy dotfiles directly in $HOME root
-      file =
-        {
-          ".zshenv".enable = false;
-        }
-        // (lib.optionalAttrs (config.gtk.theme.name != null) {
-          ".themes/${config.gtk.theme.name}".enable = false;
-        });
+      file = {
+        ".zshenv".enable = false;
+      };
     };
 
     # Relocate .gtkrc-2.0 and .Xresources away from $HOME
@@ -130,7 +125,7 @@
     xresources.path = "${config.xdg.configHome}/X11/Xresources";
 
     home.activation.setupExtra = lib.hm.dag.entryAfter ["writeBoundary"] ''
-      if [[ -z "''${DRY_RUN_CMD:-}" ]]; then
+      if [[ ! -v DRY_RUN ]]; then
         export PATH="/run/current-system/sw/bin:${lib.makeBinPath [pkgs.git pkgs.nix pkgs.bash pkgs.coreutils]}:$PATH:$HOME/.local/bin"
         ${lib.optionalString (osConfig.var.extra.xinu or false) ''
         if [[ -x "${flakePath}/scripts/extra/xinu.sh" ]]; then

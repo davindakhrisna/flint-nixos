@@ -39,6 +39,7 @@
           "awww.service"
         ];
         Requires = ["awww.service"];
+        ConditionEnvironment = "WAYLAND_DISPLAY";
       };
       Service = {
         Type = "oneshot";

@@ -6,8 +6,8 @@
 set -euo pipefail
 
 # Ensure graphical session or Hyprland compositor is active
-if ! systemctl --user is-active --quiet graphical-session.target 2>/dev/null && ! pgrep -x Hyprland >/dev/null 2>&1; then
-    exit 0
+if ! systemctl --user is-active --quiet graphical-session.target 2>/dev/null && ! pgrep -x Hyprland >/dev/null 2>&1 && ! pgrep -x .Hyprland-wrapp >/dev/null 2>&1; then
+	exit 0
 fi
 
 # 1. Close any running Rofi instance and purge application drun cache
@@ -23,5 +23,5 @@ systemctl --user restart awww-restore.service 2>/dev/null || true
 
 # 4. Notify user
 if command -v notify-send >/dev/null 2>&1; then
-    notify-send -u low -t 2000 -i view-refresh -a "Flint" "Desktop Reloaded" "Waybar, wallpaper, and Rofi refreshed." 2>/dev/null || true
+	notify-send -u low -t 2000 -i view-refresh -a "Flint" "Desktop Reloaded" "Waybar, wallpaper, and Rofi refreshed." 2>/dev/null || true
 fi

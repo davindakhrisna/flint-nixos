@@ -14,7 +14,7 @@
       direnv
       git
       coreutils
-      gnused
+      gnugrep
       gawk
     ];
     text = ''
@@ -279,7 +279,7 @@
       '(-h --help)'{-h,--help}'[Show help message]' \
       '(-l --list)'{-l,--list}'[List available stacks and aliases]' \
       '(-f --force)'{-f,--force}'[Force overwrite existing flake.nix/.envrc]' \
-      '1:stack:(($stacks))' \
+      '1:stack:((stacks))' \
       '2:directory:_files -/'
   '';
 

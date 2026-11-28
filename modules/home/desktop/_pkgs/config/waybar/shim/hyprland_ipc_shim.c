@@ -1,4 +1,7 @@
 #define _GNU_SOURCE
+#include <errno.h>
+#include <stddef.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,13 +15,18 @@
  * Translates legacy Hyprland v1 dispatch syntax to Hyprland Lua dispatch
  * ========================================================================= */
 
-static int (*real_connect)(int sockfd, const struct sockaddr *addr, socklen_t addrlen) = NULL;
-static ssize_t (*real_write)(int fd, const void *buf, size_t count) = NULL;
-static ssize_t (*real_send)(int fd, const void *buf, size_t count, int flags) = NULL;
-static int (*real_close)(int fd) = NULL;
+typedef int (*connect_fn)(int sockfd, const struct sockaddr *addr, socklen_t addrlen);
+typedef ssize_t (*write_fn)(int fd, const void *buf, size_t count);
+typedef ssize_t (*send_fn)(int fd, const void *buf, size_t count, int flags);
+typedef int (*close_fn)(int fd);
+
+static _Atomic connect_fn real_connect = NULL;
+static _Atomic write_fn real_write = NULL;
+static _Atomic send_fn real_send = NULL;
+static _Atomic close_fn real_close = NULL;
 
 #define MAX_FD 65536
-static char is_hypr_cmd_sock[MAX_FD] = {0};
+static _Atomic unsigned char is_hypr_cmd_sock[MAX_FD];
 
 static int escape_lua_string(const char *input, char *output, size_t output_max) {
     size_t j = 0;
@@ -39,36 +47,63 @@ static int escape_lua_string(const char *input, char *output, size_t output_max)
 
 __attribute__((constructor))
 static void init_hooks(void) {
-    if (!real_connect) real_connect = (int (*)(int, const struct sockaddr *, socklen_t))dlsym(RTLD_NEXT, "connect");
-    if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, "write");
-    if (!real_send) real_send = (ssize_t (*)(int, const void *, size_t, int))dlsym(RTLD_NEXT, "send");
-    if (!real_close) real_close = (int (*)(int))dlsym(RTLD_NEXT, "close");
+    if (!atomic_load_explicit(&real_connect, memory_order_relaxed)) {
+        atomic_store_explicit(&real_connect, (connect_fn)dlsym(RTLD_NEXT, "connect"), memory_order_release);
+    }
+    if (!atomic_load_explicit(&real_write, memory_order_relaxed)) {
+        atomic_store_explicit(&real_write, (write_fn)dlsym(RTLD_NEXT, "write"), memory_order_release);
+    }
+    if (!atomic_load_explicit(&real_send, memory_order_relaxed)) {
+        atomic_store_explicit(&real_send, (send_fn)dlsym(RTLD_NEXT, "send"), memory_order_release);
+    }
+    if (!atomic_load_explicit(&real_close, memory_order_relaxed)) {
+        atomic_store_explicit(&real_close, (close_fn)dlsym(RTLD_NEXT, "close"), memory_order_release);
+    }
 }
 
 int connect(int sockfd, const struct sockaddr *addr, socklen_t addrlen) {
-    if (!real_connect) init_hooks();
-    int res = real_connect(sockfd, addr, addrlen);
-    if (res == 0 && addr && addr->sa_family == AF_UNIX) {
+    connect_fn fn = atomic_load_explicit(&real_connect, memory_order_acquire);
+    if (!fn) {
+        init_hooks();
+        fn = atomic_load_explicit(&real_connect, memory_order_acquire);
+    }
+    if (sockfd >= 0 && sockfd < MAX_FD) {
+        atomic_store_explicit(&is_hypr_cmd_sock[sockfd], 0, memory_order_relaxed);
+    }
+    int res = fn(sockfd, addr, addrlen);
+    int saved_errno = errno;
+    if ((res == 0 || (res < 0 && saved_errno == EINPROGRESS)) &&
+        addr && addr->sa_family == AF_UNIX &&
+        addrlen > (socklen_t)offsetof(struct sockaddr_un, sun_path)) {
         const struct sockaddr_un *un = (const struct sockaddr_un *)addr;
-        if (un->sun_path[0] != '\0') {
-            size_t len = strnlen(un->sun_path, sizeof(un->sun_path));
+        size_t max_path = (size_t)addrlen - offsetof(struct sockaddr_un, sun_path);
+        if (max_path > sizeof(un->sun_path)) {
+            max_path = sizeof(un->sun_path);
+        }
+        if (max_path > 0 && un->sun_path[0] != '\0') {
+            size_t len = strnlen(un->sun_path, max_path);
             // Match .socket.sock (Hyprland command socket), but NOT .socket2.sock (events)
-            if (len >= 12 && strcmp(un->sun_path + len - 12, ".socket.sock") == 0) {
+            if (len >= 12 && memcmp(un->sun_path + len - 12, ".socket.sock", 12) == 0) {
                 if (sockfd >= 0 && sockfd < MAX_FD) {
-                    is_hypr_cmd_sock[sockfd] = 1;
+                    atomic_store_explicit(&is_hypr_cmd_sock[sockfd], 1, memory_order_relaxed);
                 }
             }
         }
     }
+    errno = saved_errno;
     return res;
 }
 
 int close(int fd) {
-    if (!real_close) init_hooks();
-    if (fd >= 0 && fd < MAX_FD) {
-        is_hypr_cmd_sock[fd] = 0;
+    close_fn fn = atomic_load_explicit(&real_close, memory_order_acquire);
+    if (!fn) {
+        init_hooks();
+        fn = atomic_load_explicit(&real_close, memory_order_acquire);
     }
-    return real_close(fd);
+    if (fd >= 0 && fd < MAX_FD) {
+        atomic_store_explicit(&is_hypr_cmd_sock[fd], 0, memory_order_relaxed);
+    }
+    return fn(fd);
 }
 
 static int translate_hypr_cmd(const char *buf, size_t count, char *out, size_t out_max) {
@@ -116,9 +151,10 @@ static int translate_hypr_cmd(const char *buf, size_t count, char *out, size_t o
     }
 
     // 3. togglespecialworkspace [<name>]
-    if (args_len >= 21 && strncmp(args, "togglespecialworkspace", 21) == 0) {
-        const char *ws = args + 21;
-        size_t ws_len = args_len - 21;
+    if (args_len >= 22 && strncmp(args, "togglespecialworkspace", 22) == 0 &&
+        (args_len == 22 || args[22] == ' ' || args[22] == '\n' || args[22] == '\r')) {
+        const char *ws = args + 22;
+        size_t ws_len = args_len - 22;
         if (ws_len > 0 && *ws == ' ') {
             ws++;
             ws_len--;
@@ -142,30 +178,74 @@ static int translate_hypr_cmd(const char *buf, size_t count, char *out, size_t o
     return 0;
 }
 
+static int write_all(write_fn fn, int fd, const char *buf, size_t len) {
+    size_t sent = 0;
+    while (sent < len) {
+        ssize_t n = fn(fd, buf + sent, len - sent);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (n == 0) {
+            errno = EPIPE;
+            return -1;
+        }
+        sent += (size_t)n;
+    }
+    return 0;
+}
+
+static int send_all(send_fn fn, int fd, const char *buf, size_t len, int flags) {
+    size_t sent = 0;
+    while (sent < len) {
+        ssize_t n = fn(fd, buf + sent, len - sent, flags);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (n == 0) {
+            errno = EPIPE;
+            return -1;
+        }
+        sent += (size_t)n;
+    }
+    return 0;
+}
+
 ssize_t write(int fd, const void *buf, size_t count) {
-    if (!real_write) init_hooks();
-    if (fd >= 0 && fd < MAX_FD && is_hypr_cmd_sock[fd] && count > 0) {
+    write_fn fn = atomic_load_explicit(&real_write, memory_order_acquire);
+    if (!fn) {
+        init_hooks();
+        fn = atomic_load_explicit(&real_write, memory_order_acquire);
+    }
+    if (fd >= 0 && fd < MAX_FD &&
+        atomic_load_explicit(&is_hypr_cmd_sock[fd], memory_order_relaxed) &&
+        count > 0) {
         char translated[512];
         if (translate_hypr_cmd((const char *)buf, count, translated, sizeof(translated))) {
             size_t tlen = strlen(translated);
-            ssize_t result = real_write(fd, translated, tlen);
-            return result < 0 ? result : (ssize_t)count;
+            return write_all(fn, fd, translated, tlen) < 0 ? -1 : (ssize_t)count;
         }
     }
-    return real_write(fd, buf, count);
+    return fn(fd, buf, count);
 }
 
 ssize_t send(int fd, const void *buf, size_t count, int flags) {
-    if (!real_send) init_hooks();
-    if (fd >= 0 && fd < MAX_FD && is_hypr_cmd_sock[fd] && count > 0) {
+    send_fn fn = atomic_load_explicit(&real_send, memory_order_acquire);
+    if (!fn) {
+        init_hooks();
+        fn = atomic_load_explicit(&real_send, memory_order_acquire);
+    }
+    if (fd >= 0 && fd < MAX_FD &&
+        atomic_load_explicit(&is_hypr_cmd_sock[fd], memory_order_relaxed) &&
+        count > 0) {
         char translated[512];
         if (translate_hypr_cmd((const char *)buf, count, translated, sizeof(translated))) {
             size_t tlen = strlen(translated);
-            ssize_t result = real_send(fd, translated, tlen, flags);
-            return result < 0 ? result : (ssize_t)count;
+            return send_all(fn, fd, translated, tlen, flags) < 0 ? -1 : (ssize_t)count;
         }
     }
-    return real_send(fd, buf, count, flags);
+    return fn(fd, buf, count, flags);
 }
 
 /* =========================================================================
@@ -206,16 +286,19 @@ typedef enum {
   GDK_ANCHOR_FLIP_RADIAL = 1 << 6
 } GdkAnchorHints;
 
-static void (*real_gdk_window_move_to_rect)(GdkWindow *window,
-                                            const GdkRectangle *rect,
-                                            GdkGravity rect_anchor,
-                                            GdkGravity window_anchor,
-                                            GdkAnchorHints anchor_hints,
-                                            int rect_anchor_dx,
-                                            int rect_anchor_dy) = NULL;
+typedef void (*gdk_move_fn)(GdkWindow *window,
+                            const GdkRectangle *rect,
+                            GdkGravity rect_anchor,
+                            GdkGravity window_anchor,
+                            GdkAnchorHints anchor_hints,
+                            int rect_anchor_dx,
+                            int rect_anchor_dy);
+typedef void (*gdk_user_data_fn)(GdkWindow *window, void **data);
+typedef const char *(*g_type_name_fn)(void *instance);
 
-static void (*real_gdk_window_get_user_data)(GdkWindow *window, void **data) = NULL;
-static const char *(*real_g_type_name_from_instance)(void *instance) = NULL;
+static _Atomic gdk_move_fn real_gdk_window_move_to_rect = NULL;
+static _Atomic gdk_user_data_fn real_gdk_window_get_user_data = NULL;
+static _Atomic g_type_name_fn real_g_type_name_from_instance = NULL;
 
 void gdk_window_move_to_rect(GdkWindow *window,
                              const GdkRectangle *rect,
@@ -224,22 +307,30 @@ void gdk_window_move_to_rect(GdkWindow *window,
                              GdkAnchorHints anchor_hints,
                              int rect_anchor_dx,
                              int rect_anchor_dy) {
-    if (!real_gdk_window_move_to_rect) {
-        real_gdk_window_move_to_rect = (void (*)(GdkWindow *, const GdkRectangle *, GdkGravity, GdkGravity, GdkAnchorHints, int, int))dlsym(RTLD_NEXT, "gdk_window_move_to_rect");
+    gdk_move_fn move_fn = atomic_load_explicit(&real_gdk_window_move_to_rect, memory_order_acquire);
+    if (!move_fn) {
+        move_fn = (gdk_move_fn)dlsym(RTLD_NEXT, "gdk_window_move_to_rect");
+        atomic_store_explicit(&real_gdk_window_move_to_rect, move_fn, memory_order_release);
     }
-    if (!real_gdk_window_get_user_data) {
-        real_gdk_window_get_user_data = (void (*)(GdkWindow *, void **))dlsym(RTLD_DEFAULT, "gdk_window_get_user_data");
+    if (!move_fn) return;
+
+    gdk_user_data_fn user_data_fn = atomic_load_explicit(&real_gdk_window_get_user_data, memory_order_acquire);
+    if (!user_data_fn) {
+        user_data_fn = (gdk_user_data_fn)dlsym(RTLD_DEFAULT, "gdk_window_get_user_data");
+        atomic_store_explicit(&real_gdk_window_get_user_data, user_data_fn, memory_order_release);
     }
-    if (!real_g_type_name_from_instance) {
-        real_g_type_name_from_instance = (const char *(*)(void *))dlsym(RTLD_DEFAULT, "g_type_name_from_instance");
+    g_type_name_fn type_name_fn = atomic_load_explicit(&real_g_type_name_from_instance, memory_order_acquire);
+    if (!type_name_fn) {
+        type_name_fn = (g_type_name_fn)dlsym(RTLD_DEFAULT, "g_type_name_from_instance");
+        atomic_store_explicit(&real_g_type_name_from_instance, type_name_fn, memory_order_release);
     }
 
     void *user_data = NULL;
     const char *type_name = NULL;
-    if (window && real_gdk_window_get_user_data) {
-        real_gdk_window_get_user_data(window, &user_data);
-        if (user_data && real_g_type_name_from_instance) {
-            type_name = real_g_type_name_from_instance(user_data);
+    if (window && user_data_fn) {
+        user_data_fn(window, &user_data);
+        if (user_data && type_name_fn) {
+            type_name = type_name_fn(user_data);
         }
     }
 
@@ -253,15 +344,15 @@ void gdk_window_move_to_rect(GdkWindow *window,
             mod_rect.width = 50; // Bar width is 50px
         }
 
-        real_gdk_window_move_to_rect(window,
-                                     rect ? &mod_rect : NULL,
-                                     GDK_GRAVITY_EAST,
-                                     GDK_GRAVITY_WEST,
-                                     GDK_ANCHOR_FLIP_X | GDK_ANCHOR_SLIDE_Y,
-                                     8,  // 8px gap to the right of the bar border
-                                     0); // 0 vertical offset -> centered vertically
+        move_fn(window,
+                rect ? &mod_rect : NULL,
+                GDK_GRAVITY_EAST,
+                GDK_GRAVITY_WEST,
+                GDK_ANCHOR_FLIP_X | GDK_ANCHOR_SLIDE_Y,
+                8,  // 8px gap to the right of the bar border
+                0); // 0 vertical offset -> centered vertically
         return;
     }
 
-    real_gdk_window_move_to_rect(window, rect, rect_anchor, window_anchor, anchor_hints, rect_anchor_dx, rect_anchor_dy);
+    move_fn(window, rect, rect_anchor, window_anchor, anchor_hints, rect_anchor_dx, rect_anchor_dy);
 }

@@ -79,8 +79,8 @@ hl.bind(mainMod .. " + mouse_down", hl.dsp.focus({ workspace = "e+1" }), { desc 
 hl.bind(mainMod .. " + mouse_up", hl.dsp.focus({ workspace = "e-1" }), { desc = "Previous Workspace" })
 
 -- Move/Resize Windows with Super + Mouse Dragging
-hl.bind(mainMod .. " + mouse:272", hl.dsp.window.drag(), { mouse = true, desc = "Move Window" })
-hl.bind(mainMod .. " + mouse:273", hl.dsp.window.resize(), { mouse = true, desc = "Resize Window" })
+hl.bind(mainMod .. " + mouse:272", hl.dsp.window.drag(), { desc = "Move Window" })
+hl.bind(mainMod .. " + mouse:273", hl.dsp.window.resize(), { desc = "Resize Window" })
 
 -- =============================================================================
 -- Utility & Script Binds
@@ -97,15 +97,11 @@ hl.bind(
 	hl.dsp.exec_cmd(scriptsDir .. "/volume.sh down"),
 	{ locked = true, repeating = true, desc = "Volume Down" }
 )
-hl.bind(
-	"XF86AudioMute",
-	hl.dsp.exec_cmd(scriptsDir .. "/volume.sh mute"),
-	{ locked = true, repeating = true, desc = "Mute Volume" }
-)
+hl.bind("XF86AudioMute", hl.dsp.exec_cmd(scriptsDir .. "/volume.sh mute"), { locked = true, desc = "Mute Volume" })
 hl.bind(
 	"XF86AudioMicMute",
 	hl.dsp.exec_cmd(scriptsDir .. "/volume.sh mic-mute"),
-	{ locked = true, repeating = true, desc = "Mute Microphone" }
+	{ locked = true, desc = "Mute Microphone" }
 )
 hl.bind(
 	"XF86MonBrightnessUp",

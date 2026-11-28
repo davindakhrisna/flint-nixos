@@ -28,7 +28,7 @@
 
     agentPreGuard = pkgs.writeShellApplication {
       name = "agent-pre-guard";
-      runtimeInputs = with pkgs; [coreutils gnugrep jq];
+      runtimeInputs = with pkgs; [coreutils gawk gnugrep gnused jq];
       text = ''
         set +e
         INPUT=$(cat)
@@ -115,6 +115,9 @@
         biome
         coreutils
         deadnix
+        gawk
+        gnugrep
+        gnused
         jq
         nix
         ruff

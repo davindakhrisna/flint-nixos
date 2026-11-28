@@ -36,7 +36,11 @@
         return typeof moduleId === 'string' && (moduleId.startsWith('internal/') || !moduleId.includes('/'));
     }
     function getBindingInfo() {
-        return { mode: 'napi', product: 'require-builtin', backend: 'expose-internals', abi: 'native' };
+        try {
+            return getApi().getBindingInfo();
+        } catch {
+            return { mode: 'napi', product: 'require-builtin', backend: 'expose-internals', abi: 'native' };
+        }
     }
     exports.default = {
         requireBuiltin,
@@ -111,6 +115,10 @@
   dst = pkgs.writeShellScriptBin "dst" ''
     exec "${dshTui}/bin/dsh-tui" "$@"
   '';
+  patchDsh = pkgs.writeShellScriptBin "dsh-patch" ''
+    ${patchRequireBuiltin}
+    ${patchTui}
+  '';
 in {
-  inherit dsh dshTui dst;
+  inherit dsh dshTui dst patchDsh;
 }

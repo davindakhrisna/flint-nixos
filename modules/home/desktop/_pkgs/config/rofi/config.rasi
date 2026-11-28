@@ -4,7 +4,7 @@
  **/
 
 configuration {
-    modi:                       "drun,tools:flint-rofi-tools,wallpaper:flint-wallpaper-picker,window";
+    modes:                      "drun,tools:flint-rofi-tools,wallpaper:flint-wallpaper-picker,window";
     font:                       "Iosevka Nerd Font Mono 11";
     show-icons:                 true;
     icon-theme:                 "Papirus-Dark";

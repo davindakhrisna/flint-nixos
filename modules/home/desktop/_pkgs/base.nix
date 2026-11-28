@@ -45,36 +45,6 @@
         }
     )
     heliumExtensionSources;
-
-  newtabRedirectExtension = pkgs.linkFarm "helium-extension-newtab" [
-    {
-      name = "manifest.json";
-      path = pkgs.writeText "manifest.json" (builtins.toJSON {
-        manifest_version = 3;
-        name = "Homelab New Tab";
-        version = "1.0.0";
-        chrome_url_overrides = {
-          newtab = "newtab.html";
-        };
-      });
-    }
-    {
-      name = "newtab.html";
-      path = pkgs.writeText "newtab.html" ''
-        <!DOCTYPE html>
-        <html>
-          <head>
-            <meta charset="utf-8">
-            <title>New Tab</title>
-            <script>
-              window.location.replace("https://homelab.auxois-searobin.ts.net/");
-            </script>
-          </head>
-          <body style="background-color: #121212;"></body>
-        </html>
-      '';
-    }
-  ];
 in {
   imports = lib.optional (inputs ? helium) inputs.helium.homeModules.default;
 
@@ -98,7 +68,6 @@ in {
       # Audio & Bluetooth
       wiremix
       bluetui
-      pamixer
       gazelle-tui
 
       # Display & Monitor Management
@@ -111,13 +80,11 @@ in {
       grim
       slurp
       satty
-      swappy
       wl-screenrec
       hyprpicker
       imagemagick
 
-      # System & Clipboard
-      cliphist
+      # System
       polkit_gnome
       wlrctl
 
@@ -159,8 +126,7 @@ in {
       flags = [
         "--ozone-platform=wayland"
         "--enable-features=WaylandWindowDecorations"
-        "--custom-ntp=https://homelab.auxois-searobin.ts.net/"
-        "--load-extension=${lib.concatStringsSep "," (map toString ((builtins.attrValues heliumExtensions) ++ [newtabRedirectExtension]))}"
+        "--load-extension=${lib.concatStringsSep "," (map toString (builtins.attrValues heliumExtensions))}"
       ];
 
       policies = {
@@ -187,7 +153,6 @@ in {
         DefaultSearchProviderSearchURL = "https://www.duckduckgo.com/?q={searchTerms}";
         DefaultSearchProviderSuggestURL = "https://www.duckduckgo.com/?q={searchTerms}";
 
-        NewTabPageLocation = "https://homelab.auxois-searobin.ts.net/";
         HomepageIsNewTabPage = false;
         HomepageLocation = "https://homelab.auxois-searobin.ts.net/";
         ShowHomeButton = true;
@@ -219,6 +184,14 @@ in {
           [Wallet]
           Default Wallet=kdewallet
           Enabled=false
+        '';
+      };
+      "kdeglobals" = {
+        force = true;
+        text = ''
+          [General]
+          TerminalApplication=kitty
+          TerminalService=kitty.desktop
         '';
       };
       "systemd/user/xdg-desktop-portal-gtk.service.d/theme.conf" = {
