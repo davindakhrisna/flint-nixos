@@ -13,6 +13,12 @@
         xwayland.enable = true;
       };
 
+      # AppImage execution (FUSE + binfmt via appimage-run)
+      programs.appimage = {
+        enable = true;
+        binfmt = true;
+      };
+
       # Display Manager
       services.displayManager.ly.enable = true;
 

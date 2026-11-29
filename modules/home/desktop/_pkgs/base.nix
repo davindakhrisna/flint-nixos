@@ -65,6 +65,22 @@ in {
       kdePackages.kwallet
       kdePackages.kwalletmanager
 
+      # AppImages
+      gearlever
+      # Missing from nixpkgs gearlever; required by its unsquashfs extraction fallback
+      (writeShellScriptBin "get_appimage_offset" ''
+        set -euo pipefail
+        LC_ALL=C ${bintools}/bin/readelf -h -- "$1" | ${gawk}/bin/awk '
+          /Start of section headers:/ { shoff = $5 }
+          /Size of section headers:/  { shentsize = $5 }
+          /Number of section headers:/ { shnum = $5 }
+          END {
+            if (shoff == "" || shentsize == "" || shnum == "") exit 1
+            printf "%d\n", shoff + shentsize * shnum
+          }
+        '
+      '')
+
       # Audio & Bluetooth
       wiremix
       bluetui
@@ -233,6 +249,8 @@ in {
         "x-scheme-handler/about" = "helium.desktop";
         "x-scheme-handler/unknown" = "helium.desktop";
         "x-scheme-handler/discord" = "vesktop.desktop";
+        "application/vnd.appimage" = "it.mijorus.gearlever.desktop";
+        "application/x-iso9660-appimage" = "it.mijorus.gearlever.desktop";
       };
     };
   };
