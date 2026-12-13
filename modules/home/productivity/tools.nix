@@ -6,7 +6,7 @@
     ...
   }: let
     enabled = osConfig.var.features.tools or false;
-    lspPackages = import ./_lsp.nix pkgs;
+    lspPackages = import ./config/_lsp.nix pkgs;
   in {
     config = lib.mkIf enabled {
       home.packages =

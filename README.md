@@ -56,7 +56,6 @@ var = {
     tools = true;
     creative = true;
     agents = true;
-    complementary = true;
   };
   extra = {
     xinu = false;     # QEMU/TFTP Xinu OS lab environment

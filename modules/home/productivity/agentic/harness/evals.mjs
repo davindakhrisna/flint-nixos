@@ -1,0 +1,465 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { shapeOutput } from "./output-shaper.mjs";
+import { detectDisciplineWarnings, evaluatePostHook } from "./post-hook.mjs";
+import { evaluatePreHook, maybeRewriteWithRtk } from "./pre-hook.mjs";
+import { DEFAULT_CONFIG, PATHS } from "./state.mjs";
+import {
+	detectProjectChecks,
+	evaluateStopHook,
+	invokeFreshContextPrompt,
+} from "./stop-hook.mjs";
+
+function makeTempFile(lines) {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flint-eval-"));
+	const file = path.join(dir, "sample.ts");
+	const content = Array.from(
+		{ length: lines },
+		(_, i) => `const x${i} = ${i};`,
+	).join("\n");
+	fs.writeFileSync(file, `${content}\n`, "utf8");
+	return { dir, file };
+}
+
+export async function runTrajectoryEvals(opts = {}) {
+	const cases = [];
+	const check = (name, ok, detail = "") => {
+		cases.push({ name, ok: Boolean(ok), detail });
+	};
+
+	const cfg = { ...DEFAULT_CONFIG };
+	const mkSession = (overrides = {}) => ({
+		id: "eval-session",
+		loopEnabled: null,
+		loopPrompted: false,
+		rounds: 0,
+		editedFiles: [],
+		fileHistory: {},
+		errorCounts: {},
+		doomResetCount: 0,
+		originalSpec: "",
+		parentModel: "",
+		parentProvider: "",
+		...overrides,
+	});
+
+	// 1. Hard-reject direct MCP bypassing flint-codemode
+	const directMcp = evaluatePreHook(
+		{
+			toolName: "call_mcp_tool",
+			args: { ServerName: "tokensave", ToolName: "search" },
+		},
+		{
+			config: cfg,
+			session: mkSession(),
+			dryRun: true,
+			ignoreInternalGuard: true,
+		},
+	);
+	check(
+		"pre: block direct MCP call",
+		directMcp.decision === "deny",
+		directMcp.decision,
+	);
+
+	const proxyMcp = evaluatePreHook(
+		{
+			toolName: "call_mcp_tool",
+			args: { ServerName: "flint-codemode", ToolName: "mcp_exec" },
+		},
+		{
+			config: cfg,
+			session: mkSession(),
+			dryRun: true,
+			ignoreInternalGuard: true,
+		},
+	);
+	check(
+		"pre: allow flint-codemode MCP call",
+		proxyMcp.decision === "allow",
+		proxyMcp.decision,
+	);
+
+	// 2. Raw read > 200 lines blocked without slice, allowed with <=80 slice
+	const tmp = makeTempFile(250);
+	try {
+		const rawRead = evaluatePreHook(
+			{ toolName: "read_file", args: { Path: tmp.file }, cwd: tmp.dir },
+			{
+				config: cfg,
+				session: mkSession(),
+				dryRun: true,
+				ignoreInternalGuard: true,
+			},
+		);
+		check(
+			"pre: deny unbounded read >200 LOC",
+			rawRead.decision === "deny",
+			rawRead.decision,
+		);
+
+		const slicedRead = evaluatePreHook(
+			{
+				toolName: "read_file",
+				args: { Path: tmp.file, StartLine: 10, EndLine: 70 },
+				cwd: tmp.dir,
+			},
+			{
+				config: cfg,
+				session: mkSession(),
+				dryRun: true,
+				ignoreInternalGuard: true,
+			},
+		);
+		check(
+			"pre: allow targeted slice <=80 LOC",
+			slicedRead.decision === "allow",
+			slicedRead.decision,
+		);
+
+		// 3. Doom-loop A->B->A oscillation detection
+		const sess = mkSession();
+		await evaluatePostHook(
+			{ toolName: "edit_file", args: { Path: tmp.file }, cwd: tmp.dir },
+			{
+				config: cfg,
+				session: sess,
+				dryRun: true,
+				skipVerify: true,
+				ignoreInternalGuard: true,
+			},
+		);
+		fs.writeFileSync(tmp.file, "const changed = true;\n", "utf8");
+		await evaluatePostHook(
+			{ toolName: "edit_file", args: { Path: tmp.file }, cwd: tmp.dir },
+			{
+				config: cfg,
+				session: sess,
+				dryRun: true,
+				skipVerify: true,
+				ignoreInternalGuard: true,
+			},
+		);
+		const origContent = Array.from(
+			{ length: 250 },
+			(_, i) => `const x${i} = ${i};`,
+		).join("\n");
+		fs.writeFileSync(tmp.file, `${origContent}\n`, "utf8");
+		await evaluatePostHook(
+			{ toolName: "edit_file", args: { Path: tmp.file }, cwd: tmp.dir },
+			{
+				config: cfg,
+				session: sess,
+				dryRun: true,
+				skipVerify: true,
+				ignoreInternalGuard: true,
+			},
+		);
+		const doomBlock = evaluatePreHook(
+			{ toolName: "edit_file", args: { Path: tmp.file }, cwd: tmp.dir },
+			{ config: cfg, session: sess, dryRun: true, ignoreInternalGuard: true },
+		);
+		check(
+			"doom-loop: detect A->B->A oscillation",
+			doomBlock.decision === "deny",
+			doomBlock.decision,
+		);
+
+		// 4. .flint-verify.json runtime verification discovery
+		fs.writeFileSync(
+			path.join(tmp.dir, ".flint-verify.json"),
+			JSON.stringify({
+				runtimeChecks: [{ label: "smoke", cmd: "true", args: [] }],
+			}),
+			"utf8",
+		);
+		const detected = detectProjectChecks(tmp.dir);
+		check(
+			"stop: detects .flint-verify.json runtimeChecks",
+			detected.hasTests && detected.checks.some((c) => c.label === "smoke"),
+		);
+	} finally {
+		fs.rmSync(tmp.dir, { recursive: true, force: true });
+	}
+
+	// 5. Destructive bash, native `rtk rewrite` compound support, & Antigravity shaped-run wrapping
+	const rmRoot = evaluatePreHook(
+		{ toolName: "bash", args: { command: "rm -rf /" } },
+		{
+			config: cfg,
+			session: mkSession(),
+			dryRun: true,
+			ignoreInternalGuard: true,
+		},
+	);
+	check("pre: block rm -rf /", rmRoot.decision === "deny", rmRoot.decision);
+
+	const rtkCompound = maybeRewriteWithRtk("git status && git diff", true, (c) =>
+		c.replaceAll("git ", "rtk git "),
+	);
+	check(
+		"pre: rtk rewrite handles compound commands",
+		rtkCompound === "rtk git status && rtk git diff",
+		String(rtkCompound),
+	);
+
+	const agyShaped = evaluatePreHook(
+		{
+			toolName: "run_command",
+			args: { CommandLine: "git status && git diff", IsDaemon: false },
+			modelName: "gemini-pro",
+			lastUserInput: "fix bug",
+		},
+		{
+			config: cfg,
+			session: mkSession(),
+			dryRun: true,
+			rtkAvailable: true,
+			rtkRunner: (c) => c.replaceAll("git ", "rtk git "),
+			ignoreInternalGuard: true,
+		},
+	);
+	check(
+		"pre: wraps Antigravity non-daemon run_command in flint-harness run",
+		agyShaped.overwrite?.CommandLine ===
+			"flint-harness run -- 'rtk git status && rtk git diff'",
+		String(agyShaped.overwrite?.CommandLine),
+	);
+
+	const agyDaemon = evaluatePreHook(
+		{
+			toolName: "run_command",
+			args: { CommandLine: "npm run dev", IsDaemon: true },
+		},
+		{
+			config: cfg,
+			session: mkSession(),
+			dryRun: true,
+			rtkAvailable: false,
+			ignoreInternalGuard: true,
+		},
+	);
+	check(
+		"pre: skips flint-harness run wrapper for IsDaemon commands",
+		agyDaemon.decision === "allow" && !agyDaemon.overwrite,
+	);
+
+	// 6. Antigravity metadata capture (modelName + lastUserInput)
+	const metaSess = mkSession();
+	evaluatePreHook(
+		{
+			toolName: "bash",
+			args: { command: "pwd" },
+			modelName: "gemini-4-neon",
+			lastUserInput: "audit repo",
+		},
+		{ config: cfg, session: metaSess, dryRun: true, ignoreInternalGuard: true },
+	);
+	check(
+		"pre: captures Antigravity modelName & lastUserInput",
+		metaSess.parentModel === "gemini-4-neon" &&
+			metaSess.originalSpec === "audit repo",
+	);
+
+	// 7. Subagent & new markdown file force_ask gates
+	const subGate = evaluatePreHook(
+		{ toolName: "invoke_subagent", args: { Prompt: "do x" } },
+		{
+			config: cfg,
+			session: mkSession(),
+			dryRun: true,
+			ignoreInternalGuard: true,
+		},
+	);
+	check(
+		"pre: force_ask on subagent",
+		subGate.decision === "force_ask",
+		subGate.decision,
+	);
+
+	const mdGate = evaluatePreHook(
+		{
+			toolName: "write_file",
+			args: { Path: "/tmp/nonexistent-flint-eval-doc.md", Content: "# Hi" },
+		},
+		{
+			config: cfg,
+			session: mkSession(),
+			dryRun: true,
+			ignoreInternalGuard: true,
+		},
+	);
+	check(
+		"pre: force_ask on new markdown file",
+		mdGate.decision === "force_ask",
+		mdGate.decision,
+	);
+
+	// 8. Zero-suppression law & PostHook discipline warnings (non-blocking)
+	const sup = evaluatePreHook(
+		{
+			toolName: "edit_file",
+			args: { Path: "/tmp/a.ts", Replacement: `${"@"}ts-ignore\nconst a = 1;` },
+		},
+		{
+			config: cfg,
+			session: mkSession(),
+			dryRun: true,
+			ignoreInternalGuard: true,
+		},
+	);
+	check(
+		"pre: deny suppression directive",
+		sup.decision === "deny",
+		sup.decision,
+	);
+
+	const discWarns = detectDisciplineWarnings(
+		"// TODO: quick hack\ntry { work(); } catch (e) {}\n",
+		"/tmp/a.ts",
+	);
+	check(
+		"post: warns on TODO quick-fix and empty catch without blocking",
+		discWarns.length === 2,
+		`${discWarns.length} warnings`,
+	);
+
+	// 9. Output shaping: ANSI strip + stack-trace frame collapse + distillation cap
+	const noisy = [
+		"\u001b[31mError: boom\u001b[0m",
+		"    at userFn (/repo/src/app.ts:12:3)",
+		"    at internalFn (/repo/node_modules/pkg/index.js:44:9)",
+		"    at nodeFn (node:internal/timers:514:7)",
+		...Array.from({ length: 180 }, (_, i) => `log line ${i}`),
+	].join("\n");
+	const shaped = shapeOutput(noisy, {
+		cwd: "/repo/src",
+		maxLines: 50,
+		maxChars: 2000,
+	});
+	check(
+		"output-shaper: strips ANSI, collapses library frames, distills",
+		!shaped.text.includes("\u001b[") &&
+			shaped.text.includes("internal/library frames omitted") &&
+			shaped.truncated &&
+			shaped.shapedBytes < shaped.rawBytes,
+		`${shaped.rawBytes}B -> ${shaped.shapedBytes}B`,
+	);
+	if (shaped.spilloverPath && fs.existsSync(shaped.spilloverPath)) {
+		fs.unlinkSync(shaped.spilloverPath);
+	}
+
+	// 10. Stop hook: ask on first coding turn, respect off, respect maxRounds
+	const askRes = evaluateStopHook(
+		{ cwd: process.cwd(), terminationReason: "NO_TOOL_CALL" },
+		{
+			config: { ...cfg, verifyLoop: "ask" },
+			session: mkSession({ editedFiles: ["/tmp/a.ts"] }),
+			dryRun: true,
+			skipExec: true,
+			skipReview: true,
+			ignoreInternalGuard: true,
+		},
+	);
+	check(
+		"stop: prompts on first turn in ask mode",
+		askRes.decision === "continue" && Boolean(askRes.needsLoopChoice),
+	);
+
+	const offRes = evaluateStopHook(
+		{ cwd: process.cwd(), terminationReason: "NO_TOOL_CALL" },
+		{
+			config: { ...cfg, verifyLoop: "ask" },
+			session: mkSession({ loopEnabled: false, editedFiles: ["/tmp/a.ts"] }),
+			dryRun: true,
+			skipExec: true,
+			skipReview: true,
+			ignoreInternalGuard: true,
+		},
+	);
+	check(
+		"stop: allows exit when session loop is off",
+		offRes.decision === "allow",
+	);
+
+	const capRes = evaluateStopHook(
+		{ cwd: process.cwd(), terminationReason: "NO_TOOL_CALL" },
+		{
+			config: { ...cfg, verifyLoop: "on", maxRounds: 2 },
+			session: mkSession({
+				loopEnabled: true,
+				rounds: 2,
+				editedFiles: ["/tmp/a.ts"],
+			}),
+			dryRun: true,
+			skipExec: true,
+			skipReview: true,
+			ignoreInternalGuard: true,
+		},
+	);
+	check("stop: caps loop at maxRounds", capRes.decision === "allow");
+
+	// 11. Replay captured failure fixtures (plus optional --llm transcript replay)
+	let capturedCount = 0;
+	let llmReplayed = 0;
+	if (fs.existsSync(PATHS.evalsDir)) {
+		for (const file of fs
+			.readdirSync(PATHS.evalsDir)
+			.filter((f) => f.endsWith(".json"))) {
+			try {
+				const fix = JSON.parse(
+					fs.readFileSync(path.join(PATHS.evalsDir, file), "utf8"),
+				);
+				if (fix.kind === "pre-hook" && fix.input && fix.expectedDecision) {
+					capturedCount++;
+					const out = evaluatePreHook(fix.input, {
+						config: cfg,
+						session: mkSession(),
+						dryRun: true,
+						ignoreInternalGuard: true,
+					});
+					check(
+						`captured:${file}`,
+						out.decision === fix.expectedDecision,
+						out.decision,
+					);
+				} else if (opts.llm && fix.kind === "stop-verification" && fix.spec) {
+					llmReplayed++;
+					const replayPrompt = [
+						"Replay evaluation: given this prior failure summary and task spec, state in 3 bullets how to prevent the failure cleanly without quick fixes.",
+						`SPEC: ${fix.spec}`,
+						`FAILURE: ${fix.summary ?? ""}`,
+					].join("\n");
+					const res = invokeFreshContextPrompt({
+						harness: opts.harness ?? "agy",
+						cwd: process.cwd(),
+						prompt: replayPrompt,
+						model: opts.model ?? "",
+						effort: "medium",
+						timeoutMs: 60000,
+					});
+					check(
+						`llm-replay:${file}`,
+						res.ok && res.out.length > 0,
+						res.ok ? "ok" : "error",
+					);
+				}
+			} catch {
+				// Ignore malformed user fixture
+			}
+		}
+	}
+
+	const passed = cases.filter((c) => c.ok).length;
+	const failed = cases.length - passed;
+	return {
+		ok: failed === 0,
+		passed,
+		failed,
+		total: cases.length,
+		capturedReplayed: capturedCount,
+		llmReplayed,
+		cases,
+	};
+}

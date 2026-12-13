@@ -19,6 +19,9 @@
       programs = {
         git = {
           enable = true;
+          ignores = [
+            ".flint-tools/"
+          ];
           settings =
             {
               init.defaultBranch = "main";

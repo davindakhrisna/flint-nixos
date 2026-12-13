@@ -1,18 +1,9 @@
-import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { StringEnum, Type } from "@earendil-works/pi-ai";
-import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-interface LspSpec {
-	id: string;
-	cmd: string;
-	args: string[];
-	languageId: string;
-}
-
-const EXT_TO_LSP: Record<string, LspSpec> = {
+const EXT_TO_LSP = {
 	".nix": { id: "nix", cmd: "nil", args: [], languageId: "nix" },
 	".ts": {
 		id: "ts",
@@ -37,6 +28,12 @@ const EXT_TO_LSP: Record<string, LspSpec> = {
 		cmd: "typescript-language-server",
 		args: ["--stdio"],
 		languageId: "javascriptreact",
+	},
+	".mjs": {
+		id: "ts",
+		cmd: "typescript-language-server",
+		args: ["--stdio"],
+		languageId: "javascript",
 	},
 	".py": {
 		id: "py",
@@ -112,52 +109,28 @@ const EXT_TO_LSP: Record<string, LspSpec> = {
 	},
 };
 
-const SEVERITY_LABELS: Record<number, string> = {
-	1: "error",
-	2: "warn",
-	3: "info",
-	4: "hint",
-};
-
-interface LspDiagnostic {
-	range: { start: { line: number; character: number } };
-	severity?: number;
-	message: string;
-}
-
-function isRegularFile(filePath: string): boolean {
-	try {
-		return fs.statSync(filePath).isFile();
-	} catch {
-		return false;
-	}
-}
+const SEVERITY_LABELS = { 1: "error", 2: "warn", 3: "info", 4: "hint" };
 
 class LspClient {
-	private proc: ChildProcessWithoutNullStreams;
-	private buf = Buffer.alloc(0);
-	private nextId = 1;
-	private pending = new Map<
-		number,
-		{ resolve: (v: unknown) => void; reject: (e: Error) => void }
-	>();
-	private initPromise: Promise<void> | null = null;
-	private closed = false;
-	private versions = new Map<string, number>();
-	private syncedContent = new Map<string, string>();
-	private diagWaiters = new Map<string, Array<() => void>>();
-	public diagnostics = new Map<string, LspDiagnostic[]>();
+	constructor(spec, rootDir, onExit) {
+		this.spec = spec;
+		this.rootDir = rootDir;
+		this.onExit = onExit;
+		this.buf = Buffer.alloc(0);
+		this.nextId = 1;
+		this.pending = new Map();
+		this.initPromise = null;
+		this.closed = false;
+		this.versions = new Map();
+		this.syncedContent = new Map();
+		this.diagWaiters = new Map();
+		this.diagnostics = new Map();
 
-	constructor(
-		private readonly spec: LspSpec,
-		private readonly rootDir: string,
-		private readonly onExit: () => void,
-	) {
 		this.proc = spawn(spec.cmd, spec.args, {
 			cwd: rootDir,
 			stdio: ["pipe", "pipe", "pipe"],
 		});
-		this.proc.stdout.on("data", (chunk: Buffer) => this.onData(chunk));
+		this.proc.stdout.on("data", (chunk) => this.onData(chunk));
 		this.proc.stderr.resume();
 		this.proc.on("error", (err) => {
 			this.failAll(
@@ -174,7 +147,7 @@ class LspClient {
 		});
 	}
 
-	private failAll(err: Error) {
+	failAll(err) {
 		if (this.closed) return;
 		this.closed = true;
 		this.initPromise = null;
@@ -187,7 +160,7 @@ class LspClient {
 		this.diagWaiters.clear();
 	}
 
-	private onData(chunk: Buffer) {
+	onData(chunk) {
 		this.buf = Buffer.concat([this.buf, chunk]);
 		while (true) {
 			const headerEnd = this.buf.indexOf("\r\n\r\n");
@@ -204,17 +177,7 @@ class LspClient {
 			const body = this.buf.subarray(headerEnd + 4, totalEnd).toString("utf8");
 			this.buf = this.buf.subarray(totalEnd);
 			try {
-				const msg = JSON.parse(body) as {
-					id?: number | string;
-					method?: string;
-					params?: {
-						uri?: string;
-						diagnostics?: LspDiagnostic[];
-						items?: unknown[];
-					};
-					result?: unknown;
-					error?: { message?: string };
-				};
+				const msg = JSON.parse(body);
 				if (
 					msg.id !== undefined &&
 					msg.method === undefined &&
@@ -223,11 +186,9 @@ class LspClient {
 				) {
 					const p = this.pending.get(msg.id);
 					this.pending.delete(msg.id);
-					if (!p) continue;
 					if (msg.error) p.reject(new Error(msg.error.message ?? "LSP error"));
 					else p.resolve(msg.result);
 				} else if (msg.id !== undefined && msg.method !== undefined) {
-					// Acknowledge server-initiated requests so strict LSPs never stall
 					const result =
 						msg.method === "workspace/configuration"
 							? (msg.params?.items ?? []).map(() => ({}))
@@ -249,12 +210,12 @@ class LspClient {
 					}
 				}
 			} catch {
-				// Ignore malformed JSON-RPC frame
+				// Ignore malformed frame
 			}
 		}
 	}
 
-	private send(obj: unknown) {
+	send(obj) {
 		if (this.closed || !this.proc.stdin.writable) {
 			throw new Error(`LSP ${this.spec.cmd} is not running`);
 		}
@@ -263,11 +224,7 @@ class LspClient {
 		this.proc.stdin.write(frame);
 	}
 
-	private request(
-		method: string,
-		params: unknown,
-		timeoutMs = 15000,
-	): Promise<unknown> {
+	request(method, params, timeoutMs = 15000) {
 		if (this.closed) {
 			return Promise.reject(new Error(`LSP ${this.spec.cmd} is closed`));
 		}
@@ -277,7 +234,7 @@ class LspClient {
 				if (this.pending.delete(id)) {
 					reject(
 						new Error(
-							`LSP ${this.spec.cmd} ${method} timed out after ${timeoutMs}ms`,
+							`LSP ${this.spec.cmd} ${method} timed out (${timeoutMs}ms)`,
 						),
 					);
 				}
@@ -302,7 +259,7 @@ class LspClient {
 		});
 	}
 
-	async ensureInit(): Promise<void> {
+	ensureInit() {
 		if (!this.initPromise) {
 			this.initPromise = (async () => {
 				await this.request("initialize", {
@@ -324,10 +281,7 @@ class LspClient {
 		return this.initPromise;
 	}
 
-	async syncFile(
-		filePath: string,
-		languageId: string,
-	): Promise<{ uri: string; changed: boolean }> {
+	async syncFile(filePath, languageId) {
 		await this.ensureInit();
 		const uri = pathToFileURL(filePath).href;
 		const text = fs.readFileSync(filePath, "utf8");
@@ -338,14 +292,7 @@ class LspClient {
 			this.send({
 				jsonrpc: "2.0",
 				method: "textDocument/didOpen",
-				params: {
-					textDocument: {
-						uri,
-						languageId,
-						version: 1,
-						text,
-					},
-				},
+				params: { textDocument: { uri, languageId, version: 1, text } },
 			});
 			return { uri, changed: true };
 		}
@@ -366,17 +313,11 @@ class LspClient {
 		return { uri, changed: true };
 	}
 
-	async query(
-		action: string,
-		filePath: string,
-		languageId: string,
-		line?: number,
-		character?: number,
-	): Promise<unknown> {
+	async query(action, filePath, languageId, line = 1, character = 1) {
 		const { uri, changed } = await this.syncFile(filePath, languageId);
 		if (action === "diagnostics") {
 			if (changed || !this.diagnostics.has(uri)) {
-				await new Promise<void>((resolve) => {
+				await new Promise((resolve) => {
 					const timer = setTimeout(
 						resolve,
 						this.diagnostics.has(uri) ? 250 : 1500,
@@ -389,7 +330,12 @@ class LspClient {
 					this.diagWaiters.set(uri, list);
 				});
 			}
-			return this.diagnostics.get(uri) ?? [];
+			return (this.diagnostics.get(uri) ?? []).map((d) => ({
+				line: d.range.start.line + 1,
+				col: d.range.start.character + 1,
+				severity: SEVERITY_LABELS[d.severity ?? 2] ?? "warn",
+				message: d.message,
+			}));
 		}
 		const pos = {
 			line: Math.max((line ?? 1) - 1, 0),
@@ -401,20 +347,29 @@ class LspClient {
 				position: pos,
 			});
 		}
-		if (action === "definition") {
-			return this.request("textDocument/definition", {
-				textDocument: { uri },
-				position: pos,
-			});
-		}
-		if (action === "references") {
-			return this.request("textDocument/references", {
-				textDocument: { uri },
-				position: pos,
-				context: { includeDeclaration: true },
-			});
-		}
-		return null;
+		const method =
+			action === "definition"
+				? "textDocument/definition"
+				: "textDocument/references";
+		const params =
+			action === "references"
+				? {
+						textDocument: { uri },
+						position: pos,
+						context: { includeDeclaration: true },
+					}
+				: { textDocument: { uri }, position: pos };
+		const res = await this.request(method, params);
+		const locs = Array.isArray(res) ? res : res ? [res] : [];
+		return locs.map((l) => {
+			const locUri = l.uri ?? l.targetUri ?? "";
+			const r = l.range ?? l.targetSelectionRange;
+			return {
+				file: locUri.startsWith("file://") ? fileURLToPath(locUri) : locUri,
+				line: (r?.start?.line ?? 0) + 1,
+				col: (r?.start?.character ?? 0) + 1,
+			};
+		});
 	}
 
 	close() {
@@ -423,141 +378,33 @@ class LspClient {
 	}
 }
 
-export default function lspExtension(pi: ExtensionAPI) {
-	const clients = new Map<string, LspClient>();
-
-	function getClient(
-		filePath: string,
-		cwd: string,
-	): { client: LspClient; spec: LspSpec } | null {
-		const spec = EXT_TO_LSP[path.extname(filePath).toLowerCase()];
-		if (!spec) return null;
-		const key = `${spec.id}:${cwd}`;
-		let client = clients.get(key);
-		if (!client) {
-			client = new LspClient(spec, cwd, () => clients.delete(key));
-			clients.set(key, client);
-		}
-		return { client, spec };
+export class LspManager {
+	constructor() {
+		this.clients = new Map();
 	}
 
-	pi.on("session_shutdown", () => {
-		for (const c of clients.values()) c.close();
-		clients.clear();
-	});
+	async query(cwd, action, rawPath, line = 1, character = 1) {
+		const abs = path.resolve(cwd, rawPath);
+		if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+			throw new Error(`File not found: ${abs}`);
+		}
+		const spec = EXT_TO_LSP[path.extname(abs).toLowerCase()];
+		if (!spec) {
+			throw new Error(`No LSP configured for ${path.extname(abs)}`);
+		}
+		const key = `${spec.id}:${path.resolve(cwd)}`;
+		let client = this.clients.get(key);
+		if (!client) {
+			client = new LspClient(spec, path.resolve(cwd), () =>
+				this.clients.delete(key),
+			);
+			this.clients.set(key, client);
+		}
+		return client.query(action, abs, spec.languageId, line, character);
+	}
 
-	pi.registerTool(
-		defineTool({
-			name: "lsp",
-			label: "LSP Query",
-			description:
-				"Query Nix-provided language servers (nil, lua-language-server, clangd, bash-language-server, gopls, pyright, rust-analyzer, taplo, yaml-language-server, vscode-langservers-extracted, typescript-language-server) for diagnostics, definition, references, or hover.",
-			parameters: Type.Object({
-				action: StringEnum([
-					"diagnostics",
-					"definition",
-					"references",
-					"hover",
-				] as const),
-				path: Type.String({ description: "File path" }),
-				line: Type.Optional(
-					Type.Number({
-						description:
-							"1-based line number (for definition/references/hover)",
-					}),
-				),
-				character: Type.Optional(
-					Type.Number({ description: "1-based column number (default 1)" }),
-				),
-			}),
-			async execute(_id, params, _signal, _onUpdate, ctx) {
-				const abs = path.resolve(ctx.cwd, params.path);
-				if (!isRegularFile(abs)) {
-					throw new Error(`File not found or not a regular file: ${abs}`);
-				}
-				const resolved = getClient(abs, ctx.cwd);
-				if (!resolved) {
-					return {
-						content: [
-							{
-								type: "text",
-								text: `No LSP configured for ${path.extname(abs)}`,
-							},
-						],
-						details: {},
-					};
-				}
-				const result = await resolved.client.query(
-					params.action,
-					abs,
-					resolved.spec.languageId,
-					params.line,
-					params.character,
-				);
-				if (params.action === "diagnostics") {
-					const diags = result as LspDiagnostic[];
-					if (!diags.length) {
-						return {
-							content: [{ type: "text", text: "No LSP diagnostics." }],
-							details: { count: 0 },
-						};
-					}
-					const text = diags
-						.slice(0, 20)
-						.map((d) => {
-							const sev = SEVERITY_LABELS[d.severity ?? 2] ?? "warn";
-							return `L${d.range.start.line + 1}:${d.range.start.character + 1} [${sev}] ${d.message}`;
-						})
-						.join("\n");
-					return {
-						content: [{ type: "text", text }],
-						details: { count: diags.length },
-					};
-				}
-				if (params.action === "definition" || params.action === "references") {
-					const locs = (
-						Array.isArray(result) ? result : result ? [result] : []
-					) as Array<{
-						uri?: string;
-						targetUri?: string;
-						range?: { start: { line: number; character: number } };
-						targetSelectionRange?: {
-							start: { line: number; character: number };
-						};
-					}>;
-					if (!locs.length) {
-						return {
-							content: [{ type: "text", text: "No locations found." }],
-							details: { count: 0 },
-						};
-					}
-					const text = locs
-						.slice(0, 30)
-						.map((l) => {
-							const uri = l.uri ?? l.targetUri ?? "";
-							const r = l.range ?? l.targetSelectionRange;
-							const fp = uri.startsWith("file://") ? fileURLToPath(uri) : uri;
-							return `${fp}:${(r?.start.line ?? 0) + 1}:${(r?.start.character ?? 0) + 1}`;
-						})
-						.join("\n");
-					return {
-						content: [{ type: "text", text }],
-						details: { count: locs.length },
-					};
-				}
-				return {
-					content: [
-						{
-							type: "text",
-							text:
-								typeof result === "string"
-									? result
-									: JSON.stringify(result, null, 2),
-						},
-					],
-					details: {},
-				};
-			},
-		}),
-	);
+	closeAll() {
+		for (const c of this.clients.values()) c.close();
+		this.clients.clear();
+	}
 }

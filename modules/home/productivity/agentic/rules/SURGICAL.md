@@ -1,18 +1,22 @@
-# SURGICAL — Retrieval & Navigation Protocol
+# SURGICAL — Structural Retrieval & Token Efficiency Protocol
 
-## 1. 150-Line Read Hard Cap (Enforced by Pi `hooks.ts`)
+## 1. 200-Line Raw Read Hard Cap (Enforced by `flint-harness` PreHook)
 
-- Unbounded reads on files over 150 lines are blocked.
-- Never read a file from line 1 to EOF unless you have verified its line count is 150 lines or fewer.
+- Unbounded raw reads on files over 200 lines are hard-blocked.
+- Query **TokenSave** via `flint-codemode` (`mcp_exec`) first to locate exact symbols, call graphs, and impact radius, then read only targeted slices (<= 80 lines).
 
-## 2. Discovery Hierarchy (Locate Before Reading)
+## 2. MCP Codemode Only (Enforced by `flint-harness` PreHook)
 
-Always narrow down exact file paths and symbol line numbers before reading source text:
+- Direct MCP tool calls bypassing `flint-codemode` are hard-rejected.
+- Use `mcp_discover` for 1-line signatures and `mcp_exec` to filter, join, and project results in JS before returning compact output.
+- Inside `mcp_exec`, use:
+  - `mcp.tokensave.*` for semantic/Tree-sitter AST graph queries.
+  - `harness.lsp.{diagnostics,definition,references,hover}` for live LSP queries across all configured language servers.
+  - `harness.blastRadius(file)` to inspect historical git co-change coupling.
+  - `harness.tools.{list,save,run,prune}` to synthesize & reuse repo-specific micro-tools in `.flint-tools/` (globally gitignored) instead of burning dozens of manual turns.
 
-1. **Graph & LSP Tools (`codebase-memory`, `lsp`)**: Query symbol definitions, references, diagnostics, and call hierarchies first.
-2. **Structural AST Search (`ast-grep` / `sg`, `semgrep`)**: Match syntax trees and perform multi-site structural rewrites deterministically.
-3. **Fast Lexical Search (`rg`, `fd`, `universal-ctags`)**: Locate exact line numbers, filenames, or symbol outlines (`ctags -x`).
+## 3. Structural Discovery Order
 
-## 3. Targeted Slice Reads
-
-- Once target symbols are located, read only the relevant window by passing explicit `offset` and `limit` parameters (keep slices under 80 lines).
+1. **TokenSave semantic/AST graph** & **live LSP** inside `flint-codemode`.
+2. **Structural AST search** (`ast-grep` / `semgrep`).
+3. **Targeted slices** (<= 80 lines) once exact locations are known.

@@ -102,8 +102,7 @@
         coding = lib.mkEnableOption "coding environment (git, dev tools, and editors)";
         tools = lib.mkEnableOption "developer tools";
         creative = lib.mkEnableOption "creative software (Godot, Blender, LibreSprite)";
-        agents = lib.mkEnableOption "AI agent configurations";
-        complementary = lib.mkEnableOption "complementary agentic tools (MCP servers, guards, hooks)";
+        agents = lib.mkEnableOption "AI agent CLIs, skills, extensions, and complementary harness engineering";
       };
 
       extra = {

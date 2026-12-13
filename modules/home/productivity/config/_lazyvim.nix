@@ -5,7 +5,7 @@
   ...
 }: let
   enabled = osConfig.var.features.coding or false;
-  lspPackages = import ../_lsp.nix pkgs;
+  lspPackages = import ./_lsp.nix pkgs;
 in {
   config = lib.mkIf enabled {
     home.sessionVariables = {

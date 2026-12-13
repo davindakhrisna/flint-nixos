@@ -82,9 +82,8 @@
             tools = true;
             creative = true;
 
-            # Agents
+            # Agents (includes complementary harness)
             agents = true;
-            complementary = true;
           };
 
           extra = {

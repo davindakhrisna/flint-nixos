@@ -68,6 +68,7 @@
               shellcheck
               stylua
               lua
+              nodejs
               python3
               jq
               nix-prefetch-github

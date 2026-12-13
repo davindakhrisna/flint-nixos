@@ -7,16 +7,6 @@
   }: let
     enabled = osConfig.var.features.agents or false;
 
-    rulesDir = ./rules;
-
-    ruleFiles = lib.filterAttrs (
-      name: type: type == "regular" && lib.hasSuffix ".md" name
-    ) (builtins.readDir rulesDir);
-
-    combinedRules = lib.concatMapStringsSep "\n\n---\n\n" (
-      name: builtins.readFile (rulesDir + "/${name}")
-    ) (builtins.attrNames ruleFiles);
-
     imperativeSkills = [
       "anthropics/skills@frontend-design"
       "mattpocock/skills@grill-with-docs"
@@ -28,6 +18,24 @@
       "vercel-labs/agent-skills@vercel-composition-patterns"
     ];
 
+    piNpmExtensions = [
+      "pi-web-search"
+      "pi-hashline-edit-pro"
+      "pi-lsp-adapter"
+      "pi-mcp-adapter"
+      "pi-opencode-go-cache"
+      "@capdiem/pi-ask-user"
+      "@capdiem/pi-todo"
+      "pi-btw"
+      "pi-schedule-prompt"
+      "@howaboua/pi-cache-hit-predictor"
+      "pi-token-speed"
+      "pi-notify"
+      "@heyhuynhgiabuu/pi-pretty"
+      "pi-plans"
+      "pi-subagents"
+    ];
+
     skillsInstallCommands =
       lib.concatMapStringsSep "\n" (
         spec: ''
@@ -36,6 +44,15 @@
         ''
       )
       imperativeSkills;
+
+    piExtensionCommands =
+      lib.concatMapStringsSep "\n" (
+        pkg: ''
+          pi install ${lib.escapeShellArg "npm:${pkg}"} || \
+            echo "Warning: Pi extension installation failed for ${pkg}" >&2
+        ''
+      )
+      piNpmExtensions;
 
     updateAiTools = pkgs.writeShellApplication {
       name = "update-ai-tools";
@@ -86,7 +103,7 @@
           echo "Warning: Pi installation failed or was skipped" >&2
         fi
 
-        # Imperative agent skills (managed via npx skills)
+        # Clean legacy /nix/store symlinks before imperative skill installation
         for skill_dir in \
           "$HOME/.agents/skills" \
           "$HOME/.gemini/antigravity-cli/skills" \
@@ -96,7 +113,15 @@
           fi
         done
 
+        # Imperative agent skills (managed via npx skills)
         ${skillsInstallCommands}
+
+        # Imperative Pi extensions (managed via pi install npm:<pkg>)
+        if command -v pi >/dev/null 2>&1; then
+          ${piExtensionCommands}
+        else
+          echo "Warning: pi binary not found; skipping Pi extension installation" >&2
+        fi
       '';
     };
   in {
@@ -110,20 +135,6 @@
           pkgs.nodejs
         ];
 
-        file = {
-          ".gemini/GEMINI.md".text = combinedRules;
-          ".pi/agent/AGENTS.md".text = combinedRules;
-
-          ".agents/rules" = {
-            source = rulesDir;
-            recursive = true;
-          };
-          ".gemini/antigravity-cli/rules" = {
-            source = rulesDir;
-            recursive = true;
-          };
-        };
-
         activation.updateAiTools = lib.hm.dag.entryAfter ["reloadSystemd"] ''
           if [[ ! -v DRY_RUN ]] && [[ -n "''${XDG_RUNTIME_DIR:-}" ]] && [[ -S "''${XDG_RUNTIME_DIR}/bus" ]]; then
             ${pkgs.systemd}/bin/systemctl --user start --no-block update-ai-tools.service || true
@@ -135,15 +146,15 @@
         services.update-ai-tools = {
           Service = {
             Type = "oneshot";
-            TimeoutStartSec = "10min";
+            TimeoutStartSec = "15min";
             ExecStart = lib.getExe updateAiTools;
           };
         };
 
         timers.update-ai-tools = {
           Timer = {
-            OnStartupSec = "1m";
-            OnUnitActiveSec = "1h";
+            OnCalendar = "daily";
+            RandomizedDelaySec = "15m";
             Persistent = true;
           };
           Install.WantedBy = ["timers.target"];

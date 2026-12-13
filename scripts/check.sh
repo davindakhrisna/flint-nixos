@@ -55,9 +55,12 @@ for p in sys.argv[1:]:
 '
 fi
 
-echo "==> Checking TypeScript extensions"
+echo "==> Checking agentic harness (Biome + Trajectory Evals)"
 if command -v biome >/dev/null 2>&1; then
-	biome check modules/home/productivity/agentic/extensions/
+	biome check modules/home/productivity/agentic/harness/
+fi
+if command -v node >/dev/null 2>&1; then
+	node modules/home/productivity/agentic/harness/cli.mjs eval
 fi
 
 echo "==> Checking Lua and Waybar configuration syntax"

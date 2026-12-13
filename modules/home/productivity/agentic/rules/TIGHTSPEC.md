@@ -1,25 +1,16 @@
-# TIGHTSPEC — Execution & Verification Protocol
+# TIGHTSPEC — Verification & Execution Protocol
 
-## 1. Scope & Diff Discipline
-
-- Implement ONLY what is requested. Do not perform drive-by refactors, rename unrelated symbols, or introduce speculative abstractions.
-- State assumptions explicitly in 1-3 lines before editing when requirements are ambiguous.
-- Preserve existing module boundaries, formatting conventions, and `direnv` / Nix flake environments.
-
-## 2. Zero-Suppression Law (Enforced by Pi `hooks.ts`)
+## 1. Zero-Suppression Law (Enforced by `flint-harness` PreHook)
 
 - NEVER add linter or type suppression directives (`@ts-ignore`, `@ts-expect-error`, `eslint-disable`, `# type: ignore`, `-- selene: allow`, `# statix ignore`).
-- NEVER edit or weaken compiler/linter configuration files (`tsconfig.json`, `biome.json`, `.eslintrc`, `.ruff.toml`, `selene.toml`, `statix.toml`).
-- Resolve diagnostics by fixing the underlying types, control flow, or unused bindings.
+- NEVER modify or weaken compiler/linter configuration files (`tsconfig.json`, `biome.json`, `.eslintrc`, `ruff.toml`, `selene.toml`, `statix.toml`).
 
-## 3. Deterministic Post-Edit Verification (Enforced by Pi `hooks.ts`)
+## 2. Per-Edit & End-of-Task Verification (Enforced by `flint-harness` PostHook & StopHook)
 
-Every file write or patch automatically runs single-file formatters and linters:
+- Every file write runs single-file formatting, linting, and compiler diagnostics (`biome`, `alejandra` + `nix-instantiate` + `statix` + `deadnix`, `ruff`, `stylua` + `selene`/`luac`, `shfmt` + `shellcheck`).
+- When the verification loop is enabled for a conversation (`flint-harness loop on|off|ask`), completing a code task runs project-level compiler/tests + a fresh-context adversarial review (same model, medium effort) checking for bugs, runtime failure modes, and bottlenecks (max 2 rounds).
+- If no test suite or feature map exists, offer via `ask_question` / `ask_user` (Yes/No) rather than assuming.
 
-- **TS / JS / Svelte / JSON**: `biome format` + `biome check`
-- **Nix**: `alejandra` + `nix-instantiate --parse` + `statix check` + `deadnix --fail`
-- **Python**: `ruff format` + `ruff check`
-- **Lua / Luau**: `stylua` + `selene`
-- **Shell**: `shfmt` + `shellcheck`
+## 3. Doom-Loop Discipline
 
-If verification fails, fix the reported diagnostic in that file immediately before editing any other file.
+- If `flint-harness` triggers a Doom-Loop Breaker (3 identical errors, A→B→A edit oscillation, or 4 failing edits on one file), stop retrying blindly: re-diagnose root cause or ask the user (Yes/No) to run `flint-harness speculate -n 3`.
