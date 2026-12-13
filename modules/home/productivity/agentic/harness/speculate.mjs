@@ -4,7 +4,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { detectProjectChecks, invokeFreshContextPrompt } from "./stop-hook.mjs";
+import {
+	buildAgyPrintArgs,
+	detectProjectChecks,
+	invokeFreshContextPrompt,
+} from "./stop-hook.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -32,9 +36,12 @@ function runAgentInWorktree({ harness, worktreeDir, prompt, model, provider }) {
 	const internalEnv = { ...process.env, FLINT_HARNESS_INTERNAL: "1" };
 	if (harness === "pi") {
 		const args = ["--print", "--no-session", "--thinking", "medium"];
-		if (provider) args.push("--provider", provider);
-		if (model && model !== "auto") args.push("--model", model);
-		args.push(prompt);
+		const cleanModel = model && model !== "auto" ? model : "";
+		if (cleanModel) {
+			if (provider) args.push("--provider", provider);
+			args.push("--model", cleanModel);
+		}
+		args.push("--", prompt);
 		return execFileAsync("pi", args, {
 			cwd: worktreeDir,
 			env: internalEnv,
@@ -42,18 +49,13 @@ function runAgentInWorktree({ harness, worktreeDir, prompt, model, provider }) {
 			encoding: "utf8",
 		});
 	}
-	const args = [
-		"--print",
-		"--disable-slash-commands",
-		"--mode",
-		"accept-edits",
-		"--effort",
-		"medium",
-		"--print-timeout",
-		"300s",
-	];
-	if (model && model !== "auto") args.push("--model", model);
-	args.push(prompt);
+	const args = buildAgyPrintArgs({
+		prompt,
+		mode: "accept-edits",
+		effort: "medium",
+		model,
+		timeoutMs: 300000,
+	});
 	return execFileAsync("agy", args, {
 		cwd: worktreeDir,
 		env: internalEnv,

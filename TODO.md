@@ -18,3 +18,27 @@ keputusan mengadopsi rule ke flake tetap di tanganmu. 5. Konfigurasi per-ekosist
 """
 
 - Maybe /flint to show these
+
+"""
+> gimana stophook nya
+○ Thought for 22.7s (Modifications to script execution parameters failed to trigger the automated interception hook during...)
+● Ran (flint-harness loop --session 2ffd848d485dfd50 status) (ctrl+o to expand)
+
+▸ Thought for 4s
+
+  Tidak memblokir — turn barusan langsung selesai ke kamu tanpa ada pesan StopHook atau putaran adversarial review yang
+  muncul ke saya.
+
+  Hasil pengecekan flint-harness loop --session 2ffd848d485dfd50 status juga masih sama:
+
+    {"globalVerifyLoop":"ask","maxRounds":2,"sessionId":"2ffd848d485dfd50","sessionLoopEnabled":true,"rounds":0}
+
+  Singkatnya, dari yang teramati sepanjang sesi ini:
+
+  • PreHook dan PostHook aktif memblokir/melakukan linting pada pemanggilan tool.
+  • StopHook sempat aktif dua kali di awal (ask -> lalu Verification passed cleanly di tengah sesi), tetapi setelah
+  itu—termasuk setelah edit scripts/run.ps1 barusan—tidak memblokir atau memicu review lanjutan ke konteks agent. (Entah
+  karena hanya berjalan diam-diam dan langsung menganggap lulus, atau memang ada guard di sisi harness agar tidak memblokir
+  berulang setelah statusnya Verification passed cleanly.)
+"""
+

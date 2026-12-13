@@ -52,6 +52,10 @@ const SUBAGENT_TOOLS = new Set([
 	"run_workflow",
 	"swarm",
 ]);
+const ALLOWED_CODEMODE_SERVERS = new Set([
+	"flint-codemode",
+	"flint-harness_flint-codemode",
+]);
 
 let cachedHasRtk = null;
 function hasRtk() {
@@ -269,7 +273,7 @@ export function evaluatePreHook(input, opts = {}) {
 	// 1. Hard-reject direct MCP calls that bypass flint-codemode proxy
 	if (toolName === "call_mcp_tool") {
 		const server = String(args.ServerName ?? args.server ?? "");
-		if (server && server !== "flint-codemode") {
+		if (server && !ALLOWED_CODEMODE_SERVERS.has(server)) {
 			const reason = `PreHook blocked direct MCP call to "${server}". All MCP servers MUST be called through "flint-codemode" (mcp_discover / mcp_exec) to avoid token bloat.`;
 			record("deny", "mcp-codemode-only", reason);
 			return { decision: "deny", reason };

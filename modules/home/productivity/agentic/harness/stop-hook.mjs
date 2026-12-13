@@ -138,11 +138,82 @@ export function detectProjectChecks(cwd) {
 	return { checks, hasTests, hasFeatureMap };
 }
 
-function getGitDiff(cwd) {
+function getUntrackedEditedFiles(cwd, editedFiles = []) {
+	const diffs = [];
+	for (const filePath of editedFiles) {
+		if (!filePath || !fs.existsSync(filePath)) continue;
+		const rel = path.relative(cwd, filePath);
+		if (!rel || rel.startsWith("..")) continue;
+		const tracked = execQuick(
+			"git",
+			["ls-files", "--error-unmatch", rel],
+			cwd,
+			5000,
+		);
+		if (tracked.ok) continue;
+		const res = execQuick(
+			"git",
+			["diff", "--no-index", "--", "/dev/null", rel],
+			cwd,
+			10000,
+		);
+		if (res.out.startsWith("diff --git")) diffs.push(res.out);
+	}
+	return diffs.join("\n");
+}
+
+function getGitDiff(cwd, editedFiles = []) {
+	const parts = [];
 	const diff = execQuick("git", ["diff", "HEAD"], cwd, 15000);
-	if (diff.ok && diff.out) return diff.out;
-	const unstaged = execQuick("git", ["diff"], cwd, 15000);
-	return unstaged.out || "";
+	if (diff.ok) {
+		if (diff.out) parts.push(diff.out);
+	} else {
+		const cached = execQuick("git", ["diff", "--cached"], cwd, 15000);
+		if (cached.ok && cached.out) parts.push(cached.out);
+		const unstaged = execQuick("git", ["diff"], cwd, 15000);
+		if (unstaged.ok && unstaged.out) parts.push(unstaged.out);
+	}
+	const untracked = getUntrackedEditedFiles(cwd, editedFiles);
+	if (untracked) parts.push(untracked);
+	if (parts.length === 0 && editedFiles.length > 0) {
+		const rels = editedFiles
+			.map((f) => path.relative(cwd, f))
+			.filter((r) => r && !r.startsWith(".."));
+		if (rels.length > 0) {
+			const committed = execQuick(
+				"git",
+				["show", "--format=", "HEAD", "--", ...rels],
+				cwd,
+				15000,
+			);
+			if (committed.ok && committed.out) parts.push(committed.out);
+		}
+	}
+	return parts.join("\n");
+}
+
+const AGY_MODEL_EFFORT_SUFFIX_RE = /-(?:none|low|medium|high|xhigh|max)$/;
+
+export function buildAgyPrintArgs({
+	prompt,
+	mode = "plan",
+	effort = "",
+	model = "",
+	timeoutMs = 95000,
+}) {
+	const args = [
+		"--disable-slash-commands",
+		"--print-timeout",
+		`${Math.floor(timeoutMs / 1000)}s`,
+	];
+	if (mode) args.push("--mode", mode);
+	const cleanModel = model && model !== "auto" ? model : "";
+	if (cleanModel) args.push("--model", cleanModel);
+	if (effort && (!cleanModel || !AGY_MODEL_EFFORT_SUFFIX_RE.test(cleanModel))) {
+		args.push("--effort", effort);
+	}
+	args.push(`--print=${prompt}`);
+	return args;
 }
 
 export function invokeFreshContextPrompt({
@@ -157,25 +228,30 @@ export function invokeFreshContextPrompt({
 	const internalEnv = { FLINT_HARNESS_INTERNAL: "1" };
 
 	if (harness === "pi") {
-		const args = ["--print", "--no-session", "--thinking", effort];
-		if (provider) args.push("--provider", provider);
-		if (model && model !== "auto") args.push("--model", model);
-		args.push(prompt);
+		const args = [
+			"--print",
+			"--no-session",
+			"--no-tools",
+			"--no-mcp",
+			"--thinking",
+			effort,
+		];
+		const cleanModel = model && model !== "auto" ? model : "";
+		if (cleanModel) {
+			if (provider) args.push("--provider", provider);
+			args.push("--model", cleanModel);
+		}
+		args.push("--", prompt);
 		return execQuick("pi", args, cwd, timeoutMs, internalEnv);
 	}
 
-	const args = [
-		"--print",
-		"--disable-slash-commands",
-		"--mode",
-		"plan",
-		"--effort",
+	const args = buildAgyPrintArgs({
+		prompt,
+		mode: "plan",
 		effort,
-		"--print-timeout",
-		`${Math.floor(timeoutMs / 1000)}s`,
-	];
-	if (model && model !== "auto") args.push("--model", model);
-	args.push(prompt);
+		model,
+		timeoutMs,
+	});
 	return execQuick("agy", args, cwd, timeoutMs + 5000, internalEnv);
 }
 
@@ -188,7 +264,9 @@ function runFreshAdversarialReview({
 	provider,
 	effort,
 }) {
-	if (!diff.trim()) return { ok: true, findings: "" };
+	if (!diff.trim()) {
+		return { ok: true, ran: false, skipped: false, error: "", findings: "" };
+	}
 	const clippedDiff =
 		diff.length > 24000 ? `${diff.slice(0, 24000)}\n...[diff truncated]` : diff;
 	const reviewPrompt = [
@@ -215,10 +293,21 @@ function runFreshAdversarialReview({
 		provider,
 		effort,
 	});
-	if (!res.ok) return { ok: true, skipped: true, findings: "" };
+	if (!res.ok) {
+		return {
+			ok: true,
+			ran: false,
+			skipped: true,
+			error: String(res.out || "reviewer command failed").slice(0, 200),
+			findings: "",
+		};
+	}
 	const clean = res.out.trim();
 	return {
 		ok: /^PASS\b/i.test(clean),
+		ran: true,
+		skipped: false,
+		error: "",
 		findings: clean,
 	};
 }
@@ -311,8 +400,11 @@ export function evaluateStopHook(input, opts = {}) {
 
 	// 3. Fresh-context adversarial review (only when deterministic checks pass)
 	let reviewFindings = "";
+	let reviewRan = false;
+	let reviewSkipped = false;
+	let reviewError = "";
 	if (failedChecks.length === 0 && !opts.skipReview) {
-		const diff = getGitDiff(cwd);
+		const diff = getGitDiff(cwd, session.editedFiles);
 		const review = runFreshAdversarialReview({
 			harness,
 			cwd,
@@ -322,6 +414,9 @@ export function evaluateStopHook(input, opts = {}) {
 			provider: input.provider ?? session.parentProvider,
 			effort: config.reviewerEffort,
 		});
+		reviewRan = Boolean(review.ran);
+		reviewSkipped = Boolean(review.skipped);
+		reviewError = review.error ?? "";
 		if (!review.ok && review.findings) {
 			reviewFindings = shapeOutput(review.findings, {
 				cwd,
@@ -356,6 +451,19 @@ export function evaluateStopHook(input, opts = {}) {
 		);
 	}
 
+	const stopSummary = {
+		ts: new Date().toISOString(),
+		round: session.rounds,
+		checksRun: opts.skipExec ? 0 : checks.length,
+		failedChecks: failedChecks.length,
+		reviewRan,
+		reviewSkipped,
+		...(reviewError ? { reviewError } : {}),
+		reviewIssues: Boolean(reviewFindings),
+		hasTests,
+	};
+	session.lastStop = stopSummary;
+
 	if (!opts.dryRun) {
 		saveSession(session);
 		logTrace({
@@ -363,7 +471,11 @@ export function evaluateStopHook(input, opts = {}) {
 			sessionId,
 			model: activeModel,
 			round: session.rounds,
+			checksRun: stopSummary.checksRun,
 			failedChecks: failedChecks.length,
+			reviewRan,
+			reviewSkipped,
+			...(reviewError ? { reviewError } : {}),
 			reviewIssues: Boolean(reviewFindings),
 			hasTests,
 		});
@@ -405,5 +517,13 @@ export function evaluateStopHook(input, opts = {}) {
 		};
 	}
 
-	return { decision: "allow" };
+	const reviewTag = reviewRan
+		? "review=PASS"
+		: reviewSkipped
+			? "review=skipped"
+			: "review=none";
+	return {
+		decision: "allow",
+		summary: `StopHook passed (checks=${stopSummary.checksRun}, ${reviewTag})`,
+	};
 }

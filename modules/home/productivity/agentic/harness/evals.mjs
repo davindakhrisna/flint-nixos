@@ -6,6 +6,7 @@ import { detectDisciplineWarnings, evaluatePostHook } from "./post-hook.mjs";
 import { evaluatePreHook, maybeRewriteWithRtk } from "./pre-hook.mjs";
 import { DEFAULT_CONFIG, PATHS } from "./state.mjs";
 import {
+	buildAgyPrintArgs,
 	detectProjectChecks,
 	evaluateStopHook,
 	invokeFreshContextPrompt,
@@ -79,6 +80,27 @@ export async function runTrajectoryEvals(opts = {}) {
 		"pre: allow flint-codemode MCP call",
 		proxyMcp.decision === "allow",
 		proxyMcp.decision,
+	);
+
+	const pluginProxyMcp = evaluatePreHook(
+		{
+			toolName: "call_mcp_tool",
+			args: {
+				ServerName: "flint-harness_flint-codemode",
+				ToolName: "mcp_exec",
+			},
+		},
+		{
+			config: cfg,
+			session: mkSession(),
+			dryRun: true,
+			ignoreInternalGuard: true,
+		},
+	);
+	check(
+		"pre: allow flint-harness_flint-codemode MCP call",
+		pluginProxyMcp.decision === "allow",
+		pluginProxyMcp.decision,
 	);
 
 	// 2. Raw read > 200 lines blocked without slice, allowed with <=80 slice
@@ -399,6 +421,51 @@ export async function runTrajectoryEvals(opts = {}) {
 		},
 	);
 	check("stop: caps loop at maxRounds", capRes.decision === "allow");
+
+	const suffixedArgs = buildAgyPrintArgs({
+		prompt: "hello",
+		effort: "medium",
+		model: "gemini-4-hydrogen-high",
+	});
+	check(
+		"stop: agy print args bind prompt and omit conflicting --effort",
+		suffixedArgs.includes("--print=hello") &&
+			!suffixedArgs.includes("--effort") &&
+			suffixedArgs.includes("gemini-4-hydrogen-high"),
+	);
+
+	const plainArgs = buildAgyPrintArgs({
+		prompt: "hello",
+		effort: "medium",
+		model: "gemini-pro-orchestrator",
+	});
+	check(
+		"stop: agy print args keep --effort for unsuffixed model",
+		plainArgs.includes("--print=hello") && plainArgs.includes("--effort"),
+	);
+
+	const cleanSess = mkSession({
+		loopEnabled: true,
+		recommendedMissingArtifacts: true,
+		editedFiles: ["/tmp/a.ts"],
+	});
+	const cleanRes = evaluateStopHook(
+		{ cwd: process.cwd(), terminationReason: "NO_TOOL_CALL" },
+		{
+			config: { ...cfg, verifyLoop: "on" },
+			session: cleanSess,
+			dryRun: true,
+			skipExec: true,
+			skipReview: true,
+			ignoreInternalGuard: true,
+		},
+	);
+	check(
+		"stop: records lastStop summary on clean pass",
+		cleanRes.decision === "allow" &&
+			typeof cleanRes.summary === "string" &&
+			cleanSess.lastStop?.round === 1,
+	);
 
 	// 11. Replay captured failure fixtures (plus optional --llm transcript replay)
 	let capturedCount = 0;

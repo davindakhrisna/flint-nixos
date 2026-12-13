@@ -10,7 +10,7 @@ async function runHarnessStdin(
 ): Promise<Record<string, unknown>> {
 	const child = execFile("flint-harness", [subcommand], {
 		encoding: "utf8",
-		timeout: 120000,
+		timeout: subcommand === "pi-stop" ? 180000 : 120000,
 	});
 	const resultPromise = new Promise<string>((resolve, reject) => {
 		let stdout = "";
@@ -165,7 +165,8 @@ export default function flintHarnessExtension(pi: ExtensionAPI) {
 				provider: ctx.model?.provider ?? "",
 			});
 
-			if (res.needsLoopChoice && ctx.hasUI) {
+			if (res.needsLoopChoice) {
+				if (!ctx.hasUI) return;
 				const enable = await ctx.ui.confirm(
 					"Verification Loop",
 					"Aktifkan verification loop (compiler/tests + fresh-context adversarial review, max 2 putaran) untuk conversation ini?",
@@ -186,16 +187,53 @@ export default function flintHarnessExtension(pi: ExtensionAPI) {
 				});
 				if (rerun.decision === "continue" && typeof rerun.reason === "string") {
 					pi.sendUserMessage(rerun.reason, { deliverAs: "followUp" });
+				} else if (typeof rerun.summary === "string" && rerun.summary) {
+					ctx.ui.notify(rerun.summary, "info");
 				}
 				return;
 			}
 
 			if (res.decision === "continue" && typeof res.reason === "string") {
 				pi.sendUserMessage(res.reason, { deliverAs: "followUp" });
+			} else if (typeof res.summary === "string" && res.summary && ctx.hasUI) {
+				ctx.ui.notify(res.summary, "info");
 			}
 		} catch {
 			// Fail-open
 		}
+	});
+
+	pi.registerCommand("flint", {
+		description:
+			"Show Flint harness human-intervention workflow and command guide",
+		handler: async (_args, ctx) => {
+			try {
+				const [{ stdout: guideOut }, { stdout: statusOut }] = await Promise.all(
+					[
+						execFileAsync("flint-harness", ["guide"]),
+						execFileAsync("flint-harness", [
+							"loop",
+							"--session",
+							currentSessionId,
+							"status",
+						]),
+					],
+				);
+				if (ctx.hasUI) {
+					ctx.ui.notify(
+						`${guideOut.trim()}\n\nSession status: ${statusOut.trim()}`,
+						"info",
+					);
+				}
+			} catch (err) {
+				if (ctx.hasUI) {
+					ctx.ui.notify(
+						err instanceof Error ? err.message : String(err),
+						"error",
+					);
+				}
+			}
+		},
 	});
 
 	pi.registerCommand("verify-loop", {

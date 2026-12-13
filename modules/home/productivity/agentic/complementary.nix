@@ -10,6 +10,21 @@
 
     harnessDir = ./harness;
     rulesDir = ./rules;
+    t3DefaultAntigravityProfile = builtins.hashString "sha256" "antigravity";
+
+    syncT3AntigravityHarnessScript = ''
+      t3_agy_root="$HOME/.t3/userdata/providers/antigravity"
+      mkdir -p "$t3_agy_root/${t3DefaultAntigravityProfile}"
+      chmod 700 "$t3_agy_root/${t3DefaultAntigravityProfile}"
+      for t3_profile in "$t3_agy_root"/*; do
+        [[ -d "$t3_profile" ]] || continue
+        mkdir -p "$t3_profile/config/plugins"
+        t3_link="$t3_profile/config/plugins/flint-harness"
+        if [[ ! -e "$t3_link" || -L "$t3_link" ]]; then
+          ln -sfn "$HOME/.gemini/config/plugins/flint-harness" "$t3_link"
+        fi
+      done
+    '';
 
     ruleFiles = lib.filterAttrs (
       name: type: type == "regular" && lib.hasSuffix ".md" name
@@ -102,6 +117,9 @@
           rm -f "$bridge_dest"
         fi
         install -Dm644 "${harnessDir}/pi-bridge.ts" "$bridge_dest"
+
+        # 4. Link flint-harness plugin into T3 Code's isolated Antigravity ACP profile(s)
+        ${syncT3AntigravityHarnessScript}
       '';
     };
 
@@ -207,6 +225,15 @@
 
       Run `flint-harness feedback` (append `--analyze` if the user requested semantic trace analysis) and present the proposed guardrails without modifying repository files unless the user approves.
     '';
+
+    flintSkill = ''
+      ---
+      name: flint
+      description: Show the Flint harness workflow guide, 5 human-intervention points, commands, and current session verification status.
+      ---
+
+      Run `flint-harness guide` and `flint-harness loop --session "$ANTIGRAVITY_CONVERSATION_ID" status`, then present the workflow guide and current loop/lastStop status concisely.
+    '';
   in {
     config = lib.mkIf enabled {
       home = {
@@ -239,6 +266,7 @@
           ".gemini/config/plugins/flint-harness/skills/blast-radius/SKILL.md".text = blastRadiusSkill;
           ".gemini/config/plugins/flint-harness/skills/harness-eval/SKILL.md".text = harnessEvalSkill;
           ".gemini/config/plugins/flint-harness/skills/harness-feedback/SKILL.md".text = harnessFeedbackSkill;
+          ".gemini/config/plugins/flint-harness/skills/flint/SKILL.md".text = flintSkill;
 
           # Pi coding agent rules & codemode-only MCP proxy
           ".pi/agent/AGENTS.md".text = combinedRules;
@@ -279,6 +307,8 @@
             }
             EOF
               fi
+
+              ${syncT3AntigravityHarnessScript}
             fi
           '';
 

@@ -74,25 +74,55 @@ function handleShapedRun(args) {
 	process.exit(res.status ?? (res.signal ? 128 : 0));
 }
 
+const FLINT_GUIDE = [
+	"Flint Harness — Human Intervention & Workflow Guide",
+	"",
+	"1. First-time setup after `nh os switch`:",
+	"   Run `update-ai-tools && update-harness-tools` once manually if you don't want to wait for the daily timer (installs rtk, tokensave, pi, skills, extensions).",
+	"",
+	"2. 1-click Yes/No confirmation prompts:",
+	"   - Spawning subagents or creating new `.md` files (force_ask).",
+	"   - First coding turn in a new conversation for verification loop on/off (set default globally via `/verify-loop on` or `flint-harness loop on`).",
+	"   - When a repo lacks a test suite or feature map (`FEATURE_MAP.md` / `docs/feature-map.md`).",
+	"",
+	"3. On-demand token-costly triggers:",
+	"   - `/speculate <N> <task>` — Best-of-N parallel git worktrees for hard tasks or when offered by Doom-Loop Breaker.",
+	"   - `/harness-eval --llm` — LLM transcript replay for failed fixtures (deterministic eval runs 0-token in `./scripts/check.sh`).",
+	"",
+	"4. Periodic review:",
+	"   - `/harness-feedback` (or `--analyze`) — review recorded failure traces and proposed guardrails.",
+	"",
+	"5. Per-ecosystem config:",
+	"   - Add MCP servers: `~/.config/flint-harness/mcp-servers.json` (shared by AGY & Pi).",
+	"   - Optional project smoke checks: `.flint-verify.json` at repo root.",
+	"   - Commands: `/flint`, `/verify-loop`, `/speculate`, `/blast-radius`, `/harness-eval`, `/harness-feedback`.",
+].join("\n");
+
 function handleLoopCommand(args) {
 	let sessionArg = "";
 	const rest = [];
 	for (let i = 0; i < args.length; i++) {
-		if (args[i] === "--session" && args[i + 1]) {
+		if (args[i] === "--session" && i + 1 < args.length) {
 			sessionArg = args[++i];
 		} else {
 			rest.push(args[i]);
 		}
 	}
+	const sessionId = sessionArg
+		? /^[a-f0-9]{16}$/.test(sessionArg)
+			? sessionArg
+			: resolveSessionId(sessionArg, process.cwd())
+		: "";
 	const action = (rest[0] ?? "status").toLowerCase();
 	if (action === "status") {
 		const cfg = loadConfig();
 		const out = { globalVerifyLoop: cfg.verifyLoop, maxRounds: cfg.maxRounds };
-		if (sessionArg) {
-			const sess = loadSession(sessionArg);
+		if (sessionId) {
+			const sess = loadSession(sessionId);
 			out.sessionId = sess.id;
 			out.sessionLoopEnabled = sess.loopEnabled;
 			out.rounds = sess.rounds;
+			out.lastStop = sess.lastStop ?? null;
 		}
 		writeJson(out);
 		return;
@@ -103,8 +133,8 @@ function handleLoopCommand(args) {
 		);
 		process.exit(2);
 	}
-	if (sessionArg) {
-		const sess = loadSession(sessionArg);
+	if (sessionId) {
+		const sess = loadSession(sessionId);
 		sess.loopEnabled = action === "on" ? true : action === "off" ? false : null;
 		sess.loopPrompted = action !== "ask";
 		saveSession(sess);
@@ -323,8 +353,13 @@ async function main() {
 		return;
 	}
 
+	if (cmd === "guide") {
+		process.stdout.write(`${FLINT_GUIDE}\n`);
+		return;
+	}
+
 	console.error(
-		"Usage: flint-harness <run|loop|blast-radius|tool|speculate|eval|feedback|shape|agy-pre|agy-post|agy-stop|pi-pre|pi-post|pi-stop>",
+		"Usage: flint-harness <run|loop|guide|blast-radius|tool|speculate|eval|feedback|shape|agy-pre|agy-post|agy-stop|pi-pre|pi-post|pi-stop>",
 	);
 	process.exit(2);
 }
