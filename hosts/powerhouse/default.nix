@@ -10,16 +10,6 @@
       ./_hardware.nix
       ./_disko.nix
       inputs.disko.nixosModules.disko
-      inputs.home-manager.nixosModules.home-manager
-      {
-        home-manager = {
-          useGlobalPkgs = true;
-          useUserPackages = true;
-          extraSpecialArgs = {inherit inputs self;};
-          backupFileExtension = "backup";
-        };
-      }
-
       self.nixosModules.system
 
       ({pkgs, ...}: {
@@ -44,6 +34,11 @@
 
         var = {
           flakePath = "/home/kryisnn/.config/flint";
+          browserHomepage = "https://homelab.auxois-searobin.ts.net/";
+          git = {
+            name = "davindakhrisna";
+            email = "arpeggio.gns@gmail.com";
+          };
           cpu = "intel";
           gpu = "nvidia";
           nvidia = {
@@ -81,9 +76,12 @@
 
             # Coding
             coding = true;
-            agents = true;
             tools = true;
             creative = true;
+
+            # Agents
+            agents = true;
+            complementary = true;
           };
 
           extra = {
@@ -92,19 +90,8 @@
           };
         };
 
-        home-manager.users.kryisnn = {...}: {
-          imports = with self.homeModules; [
-            home-manager
-            desktop
-            shell
-            productivity
-            entertainment-social
-            entertainment-gaming
-            coding
-            agents
-            tools
-            creative
-          ];
+        home-manager.users.kryisnn = {
+          imports = [self.homeModules.default];
         };
 
         system.stateVersion = "26.05";

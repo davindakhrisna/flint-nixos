@@ -2,8 +2,17 @@
   flake.nixosModules.base = {
     config,
     inputs,
+    pkgs,
+    self,
     ...
   }: {
+    home-manager = {
+      useGlobalPkgs = true;
+      useUserPackages = true;
+      extraSpecialArgs = {inherit inputs self;};
+      backupFileExtension = "backup";
+    };
+
     services.power-profiles-daemon.enable = true;
 
     systemd.sleep.settings.Sleep = {
@@ -20,10 +29,21 @@
       nix-ld.enable = true;
     };
 
-    environment.sessionVariables = {
-      ZDOTDIR = "$HOME/.config/zsh";
-      FLINT_DIR = config.var.flakePath;
-      NH_FLAKE = config.var.flakePath;
+    environment = {
+      sessionVariables = {
+        ZDOTDIR = "$HOME/.config/zsh";
+        FLINT_DIR = config.var.flakePath;
+        NH_FLAKE = config.var.flakePath;
+      };
+
+      systemPackages = with pkgs; [
+        htop
+        nix-index
+        unzip
+        wget
+        tmux
+        psmisc
+      ];
     };
 
     nixpkgs.config = {
@@ -57,14 +77,5 @@
         options = "--delete-older-than 7d";
       };
     };
-
-    nixpkgs.overlays = [
-      (final: _prev: {
-        areofyl-fetch = inputs.areofyl-fetch.packages.${final.stdenv.hostPlatform.system}.default;
-        gazelle-tui = inputs.gazelle.packages.${final.stdenv.hostPlatform.system}.default.overrideAttrs (oldAttrs: {
-          patches = (oldAttrs.patches or []) ++ [./patches/gazelle-theme.patch];
-        });
-      })
-    ];
   };
 }

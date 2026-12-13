@@ -61,7 +61,7 @@ hl.window_rule({
 	center = true,
 })
 
--- Floating centered terminal for TUIs (gazelle, bluetui, etc.)
+-- Floating centered terminal for TUIs (netpala, bluetui, etc.)
 hl.window_rule({
 	name = "floating-tui-term",
 	match = { class = "floating-term" },
@@ -143,4 +143,11 @@ hl.layer_rule({
 	name = "rofi-dim",
 	match = { namespace = "^rofi$" },
 	dim_around = true,
+})
+
+-- Slurp: disable fade-out animation so selection overlay doesn't leak into grim captures
+hl.layer_rule({
+	name = "slurp-no-anim",
+	match = { namespace = "^selection$" },
+	no_anim = true,
 })

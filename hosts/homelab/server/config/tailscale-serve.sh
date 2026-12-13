@@ -24,14 +24,10 @@ serve_or_off "${ENABLE_GLANCE:-0}" 443 http://127.0.0.1:8080
 serve_or_off "${ENABLE_IMMICH:-0}" 8443 http://127.0.0.1:2283
 serve_or_off "${ENABLE_VAULTWARDEN:-0}" 8444 http://127.0.0.1:8222
 serve_or_off "${ENABLE_COUCHDB:-0}" 8446 http://127.0.0.1:5984
-serve_or_off "${ENABLE_DSH_WEB:-0}" 8449 http://127.0.0.1:3080
 serve_or_off "${ENABLE_AUDIOBOOKSHELF:-0}" 8450 http://127.0.0.1:8000
 serve_or_off "${ENABLE_QBITTORRENT:-0}" 8451 http://127.0.0.1:8090
 serve_or_off "${ENABLE_JACKETT:-0}" 8452 http://127.0.0.1:9117
 serve_or_off "${ENABLE_BROWSER:-0}" 8453 http://127.0.0.1:3000
-
-# Remove obsolete/legacy Headroom port if present
-tailscale serve --https=8448 off 2>/dev/null || true
 
 if [ -n "$dns_name" ]; then
 	mkdir -p /run/homelab

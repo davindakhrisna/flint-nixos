@@ -1,5 +1,5 @@
-_: {
-  flake.nixosModules.nas = {
+{
+  flake.nixosModules.homelab-nas = {
     config,
     lib,
     pkgs,

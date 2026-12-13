@@ -1,19 +1,78 @@
-_: {
+{
   flake.nixosModules.options = {
     config,
     lib,
     ...
   }: {
-    options.extra = {
-      xinu = lib.mkEnableOption "Xinu virtualization environment";
-      stealth = lib.mkEnableOption "Stealth screenshot solver and Hyprland keybinds";
-    };
-
     options.var = {
       flakePath = lib.mkOption {
         type = lib.types.str;
         default = "/etc/nixos";
         description = "Path to the NixOS configuration flake directory";
+      };
+
+      browserHomepage = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "Optional managed homepage and startup URL for Chromium/Helium";
+      };
+
+      git = {
+        name = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          description = "Default Git user.name for Home Manager";
+        };
+        email = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+          description = "Default Git user.email for Home Manager";
+        };
+      };
+
+      cpu = lib.mkOption {
+        type = lib.types.nullOr (lib.types.enum ["intel" "amd"]);
+        default = null;
+        description = "CPU type: intel or amd";
+      };
+
+      gpu = lib.mkOption {
+        type = lib.types.nullOr (lib.types.enum ["nvidia" "amd" "intel"]);
+        default = null;
+        description = "GPU type: nvidia, amd, or intel";
+      };
+
+      nvidia = {
+        open = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = "Use Nvidia's open kernel modules; recommended for Turing and newer GPUs";
+        };
+        mode = lib.mkOption {
+          type = lib.types.enum ["desktop" "offload"];
+          default = "desktop";
+          description = "Nvidia mode for Hyprland Wayland: dedicated desktop GPU or hybrid PRIME offload";
+        };
+        igpu = lib.mkOption {
+          type = lib.types.enum ["intel" "amd"];
+          default = "intel";
+          description = "Integrated GPU vendor used with Nvidia PRIME offload";
+        };
+        intelBusId = lib.mkOption {
+          type = lib.types.str;
+          default = "";
+          description = "Intel iGPU PCI Bus ID for PRIME";
+        };
+        nvidiaBusId = lib.mkOption {
+          type = lib.types.str;
+          default = "";
+          description = "Nvidia GPU PCI Bus ID for PRIME";
+        };
+        amdgpuBusId = lib.mkOption {
+          type = lib.types.str;
+          default = "";
+          description = "AMD integrated GPU PCI Bus ID for PRIME";
+        };
       };
 
       dualBoot = {
@@ -41,22 +100,15 @@ _: {
         steamLocalTransfers = lib.mkEnableOption "Steam local-transfer firewall ports";
         opentabletdriver = lib.mkEnableOption "OpenTabletDriver daemon and udev rules for drawing tablets";
         coding = lib.mkEnableOption "coding environment (git, dev tools, and editors)";
-        agents = lib.mkEnableOption "AI agent configurations";
         tools = lib.mkEnableOption "developer tools";
         creative = lib.mkEnableOption "creative software (Godot, Blender, LibreSprite)";
+        agents = lib.mkEnableOption "AI agent configurations";
+        complementary = lib.mkEnableOption "complementary agentic tools (MCP servers, guards, hooks)";
       };
 
       extra = {
-        xinu = lib.mkOption {
-          type = lib.types.bool;
-          default = config.extra.xinu;
-          description = "Xinu virtualization environment";
-        };
-        stealth = lib.mkOption {
-          type = lib.types.bool;
-          default = config.extra.stealth;
-          description = "Stealth screenshot solver and Hyprland keybinds";
-        };
+        xinu = lib.mkEnableOption "Xinu virtualization environment";
+        stealth = lib.mkEnableOption "Stealth screenshot solver and Hyprland keybinds";
       };
     };
 

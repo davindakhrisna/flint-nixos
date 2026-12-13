@@ -219,14 +219,3 @@ hl.bind(mainMod .. " + SHIFT + B", hl.dsp.exec_cmd(app .. "helium"), { desc = "H
 hl.bind(mainMod .. " + SHIFT + O", hl.dsp.exec_cmd(app .. "obsidian"), { desc = "Obsidian" })
 hl.bind(mainMod .. " + SHIFT + M", hl.dsp.exec_cmd(app .. "spotify"), { desc = "Spotify" })
 hl.bind(mainMod .. " + SHIFT + D", hl.dsp.exec_cmd(app .. "vesktop"), { desc = "Vesktop" })
-
--- =============================================================================
--- Extra Keybinds
--- =============================================================================
-
-pcall(function()
-	local extra = loadfile(os.getenv("HOME") .. "/.config/hypr/modules/extra.lua")
-	if extra then
-		extra()
-	end
-end)

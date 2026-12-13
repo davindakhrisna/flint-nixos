@@ -4,7 +4,7 @@
 local kitty_listen = vim.env.KITTY_LISTEN_ON
 local kitty_win = vim.env.KITTY_WINDOW_ID
 
-if #vim.api.nvim_list_uis() > 0 and kitty_listen and kitty_win then
+if #vim.api.nvim_list_uis() > 0 and kitty_listen and kitty_win and vim.fn.executable("kitten") == 1 then
 	local group = vim.api.nvim_create_augroup("flint_kitty_chrome", { clear = true })
 	local opacity_locked = false
 
@@ -41,7 +41,7 @@ if #vim.api.nvim_list_uis() > 0 and kitty_listen and kitty_win then
 		if opacity_locked then
 			vim.api.nvim_ui_send("\27]111\7")
 			opacity_locked = false
-			kitty_cmd({ "set-background-opacity", "--match=id:" .. kitty_win, "--toggle", "1" }, true)
+			kitty_cmd({ "set-background-opacity", "--match=id:" .. kitty_win, "default" }, true)
 		end
 		kitty_cmd({ "set-spacing", "--match=id:" .. kitty_win, "padding=default" }, true)
 	end

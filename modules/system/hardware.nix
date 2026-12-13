@@ -7,61 +7,10 @@
   }: let
     cfg = config.var;
   in {
-    options.var = {
-      cpu = lib.mkOption {
-        type = lib.types.nullOr (lib.types.enum ["intel" "amd"]);
-        default = null;
-        description = "CPU type: intel or amd";
-      };
-
-      gpu = lib.mkOption {
-        type = lib.types.nullOr (lib.types.enum ["nvidia" "amd" "intel"]);
-        default = null;
-        description = "GPU type: nvidia, amd, or intel";
-      };
-
-      nvidia = {
-        open = lib.mkOption {
-          type = lib.types.bool;
-          default = true;
-          description = "Use Nvidia's open kernel modules; recommended for Turing and newer GPUs";
-        };
-        mode = lib.mkOption {
-          type = lib.types.enum ["desktop" "offload"];
-          default = "desktop";
-          description = "Nvidia mode for Hyprland Wayland: dedicated desktop GPU or hybrid PRIME offload";
-        };
-        igpu = lib.mkOption {
-          type = lib.types.enum ["intel" "amd"];
-          default = "intel";
-          description = "Integrated GPU vendor used with Nvidia PRIME offload";
-        };
-        intelBusId = lib.mkOption {
-          type = lib.types.str;
-          default = "";
-          description = "Intel iGPU PCI Bus ID for PRIME";
-        };
-        nvidiaBusId = lib.mkOption {
-          type = lib.types.str;
-          default = "";
-          description = "Nvidia GPU PCI Bus ID for PRIME";
-        };
-        amdgpuBusId = lib.mkOption {
-          type = lib.types.str;
-          default = "";
-          description = "AMD integrated GPU PCI Bus ID for PRIME";
-        };
-      };
-    };
-
     config = lib.mkMerge [
       {
         services.udisks2.enable = true;
         assertions = [
-          {
-            assertion = cfg.gpu != "nvidia" || cfg.nvidia.open != null;
-            message = "Set var.nvidia.open explicitly when var.gpu is nvidia (true for Turing and newer; false for older GPUs).";
-          }
           {
             assertion =
               cfg.gpu
@@ -112,10 +61,10 @@
           nvidiaPersistenced = cfg.nvidia.mode != "offload";
           videoAcceleration = true;
 
-          prime = lib.mkIf (cfg.nvidia.mode != "desktop") {
+          prime = lib.mkIf (cfg.nvidia.mode == "offload") {
             offload = {
-              enable = cfg.nvidia.mode == "offload";
-              enableOffloadCmd = cfg.nvidia.mode == "offload";
+              enable = true;
+              enableOffloadCmd = true;
             };
             inherit (cfg.nvidia) nvidiaBusId;
             intelBusId = lib.optionalString (cfg.nvidia.igpu == "intel") cfg.nvidia.intelBusId;
@@ -148,6 +97,7 @@
         };
         boot.kernelParams = ["i915.enable_psr=0"];
       })
+
       (lib.mkIf cfg.features.opentabletdriver {
         hardware.opentabletdriver = {
           enable = true;

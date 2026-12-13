@@ -25,7 +25,7 @@ echo "==> Checking whitespace"
 git diff --check
 git diff --cached --check
 
-echo "==> Checking formatting"
+echo "==> Checking formatting and templates"
 alejandra --check .
 for template in modules/home/productivity/templates/*/flake.nix.template; do
 	stack="$(basename "$(dirname "$template")")"
@@ -35,17 +35,33 @@ for template in modules/home/productivity/templates/*/flake.nix.template; do
 	printf 'use flake\n' >"$stack_dir/.envrc"
 	alejandra --check "$stack_dir/flake.nix"
 	nix-instantiate --parse "$template" >/dev/null
+	deadnix --fail "$stack_dir/flake.nix"
+	statix check "$stack_dir/flake.nix"
 	nix flake check "path:$stack_dir" --no-build --all-systems
 done
 
 echo "==> Checking shell scripts"
-shellcheck scripts/*.sh
-shellcheck hosts/homelab/server/scripts/*.sh
+find scripts -type f -name '*.sh' -print0 | xargs -0 shellcheck
+find hosts/homelab/server/scripts -type f -name '*.sh' -print0 | xargs -0 shellcheck
 find hosts/homelab/server/config -type f -name '*.sh' -print0 | xargs -0 shellcheck
 find modules/home -type f -name '*.sh' -print0 | xargs -0 shellcheck
 
-echo "==> Checking desktop configuration syntax"
-find modules/home/desktop -type f -name '*.lua' -print0 | xargs -0 luac -p
+echo "==> Checking Python scripts"
+if command -v python3 >/dev/null 2>&1; then
+	find hosts -type f -name '*.py' -print0 | xargs -0 -r python3 -B -c '
+import ast, pathlib, sys
+for p in sys.argv[1:]:
+    ast.parse(pathlib.Path(p).read_text(encoding="utf-8"), filename=p)
+'
+fi
+
+echo "==> Checking TypeScript extensions"
+if command -v biome >/dev/null 2>&1; then
+	biome check modules/home/productivity/agentic/extensions/
+fi
+
+echo "==> Checking Lua and Waybar configuration syntax"
+find modules/home -type f -name '*.lua' -print0 | xargs -0 luac -p
 sed -E 's@^[[:space:]]*//.*$@@; s@([},])[[:space:]]*//.*$@\1@' \
 	modules/home/desktop/_pkgs/config/waybar/config.jsonc | jq empty
 

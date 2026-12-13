@@ -1,5 +1,5 @@
-_: {
-  flake.nixosModules.tailscale-server = {
+{
+  flake.nixosModules.homelab-tailscale = {
     pkgs,
     config,
     ...
@@ -45,10 +45,6 @@ _: {
           else "0";
         ENABLE_COUCHDB =
           if config.services.couchdb.enable
-          then "1"
-          else "0";
-        ENABLE_DSH_WEB =
-          if config.services.dsh-web.enable
           then "1"
           else "0";
         ENABLE_AUDIOBOOKSHELF =

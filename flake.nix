@@ -24,8 +24,8 @@
       url = "github:areofyl/fetch";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    gazelle = {
-      url = "github:Zeus-Deus/gazelle-tui";
+    netpala = {
+      url = "github:joel-sgc/netpala";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     helium = {
@@ -62,11 +62,13 @@
           devShells.default = pkgs.mkShell {
             packages = with pkgs; [
               alejandra
-              nixfmt
+              biome
               deadnix
               statix
               shellcheck
+              stylua
               lua
+              python3
               jq
               nix-prefetch-github
               sops

@@ -1,4 +1,4 @@
-_: {
+{
   flake.nixosModules.homelab-secrets = {inputs, ...}: {
     imports = [
       inputs.sops-nix.nixosModules.sops

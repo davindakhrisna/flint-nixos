@@ -7,6 +7,8 @@
     ...
   }: let
     enabled = osConfig.var.features.coding or false;
+    gitName = osConfig.var.git.name or null;
+    gitEmail = osConfig.var.git.email or null;
   in {
     imports = [
       ./config/_lazyvim.nix
@@ -17,17 +19,18 @@
       programs = {
         git = {
           enable = true;
-          settings = {
-            # CHANGEME
-            user = {
-              name = "davindakhrisna";
-              email = "arpeggio.gns@gmail.com";
+          settings =
+            {
+              init.defaultBranch = "main";
+              safe.directory = [
+                (osConfig.var.flakePath or "${config.home.homeDirectory}/.config/flint")
+              ];
+            }
+            // lib.optionalAttrs (gitName != null || gitEmail != null) {
+              user =
+                lib.optionalAttrs (gitName != null) {name = gitName;}
+                // lib.optionalAttrs (gitEmail != null) {email = gitEmail;};
             };
-            init.defaultBranch = "main";
-            safe.directory = [
-              (osConfig.var.flakePath or "${config.home.homeDirectory}/.config/flint")
-            ];
-          };
         };
 
         gh = {
@@ -50,7 +53,6 @@
         packages = with pkgs; [
           lazygit
           bubblewrap
-          jq
           lazydocker
           pgadmin4-desktopmode
         ];

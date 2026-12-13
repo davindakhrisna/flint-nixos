@@ -7,6 +7,87 @@
   enabled = osConfig.var.features.coding or false;
   templatesDir = ../templates;
 
+  stacks = [
+    {
+      id = "ts";
+      aliases = ["typescript" "node" "nodejs" "js"];
+      summary = "TypeScript, Node.js, pnpm, Yarn, Bun, Biome";
+    }
+    {
+      id = "go";
+      aliases = ["golang"];
+      summary = "Go, gopls, Air, golangci-lint, Delve";
+    }
+    {
+      id = "py";
+      aliases = ["python" "uv"];
+      summary = "Python 3, uv, Ruff, Pyright";
+    }
+    {
+      id = "rust";
+      aliases = ["rs" "cargo"];
+      summary = "Rust, Cargo, rust-analyzer, Clippy, rustfmt";
+    }
+    {
+      id = "c";
+      aliases = ["cpp" "c++"];
+      summary = "C/C++, GCC, Make, CMake, clang-tools, GDB, Valgrind";
+    }
+    {
+      id = "flutter";
+      aliases = ["dart"];
+      summary = "Flutter, Dart, JDK 17, Android tools";
+    }
+    {
+      id = "nix";
+      aliases = ["flake"];
+      summary = "Alejandra, nil, deadnix, statix, nix-prefetch-github";
+    }
+  ];
+
+  padRight = width: str: let
+    len = builtins.stringLength str;
+    pad =
+      if len < width
+      then lib.concatStrings (builtins.genList (_: " ") (width - len))
+      else "";
+  in "${str}${pad}";
+
+  helpStackLines =
+    lib.concatMapStringsSep "\n" (
+      s: "  ${padRight 28 (lib.concatStringsSep ", " ([s.id] ++ s.aliases))} ${s.summary}"
+    )
+    stacks;
+
+  listStackLines =
+    lib.concatMapStringsSep "\n" (
+      s: "  ${padRight 8 s.id} (aliases: ${lib.concatStringsSep ", " s.aliases})\n           ${s.summary}"
+    )
+    stacks;
+
+  fzfStackLines =
+    lib.concatMapStringsSep "\n" (
+      s: "${padRight 8 s.id} · ${s.summary}"
+    )
+    stacks;
+
+  aliasCaseLines =
+    lib.concatMapStringsSep "\n" (
+      s: let
+        patterns = lib.concatMapStringsSep "|" (a: ''"${a}"'') ([s.id] ++ s.aliases);
+      in ''${patterns}) echo "${s.id}" ;;''
+    )
+    stacks;
+
+  zshStackEntries =
+    lib.concatMapStringsSep "\n" (
+      s:
+        lib.concatMapStringsSep "\n" (
+          name: "    '${name}:${s.summary}'"
+        ) ([s.id] ++ s.aliases)
+    )
+    stacks;
+
   mkenvScript = pkgs.writeShellApplication {
     name = "mkenv";
     runtimeInputs = with pkgs; [
@@ -40,13 +121,7 @@
         -h, --help    Show this help message
 
       AVAILABLE STACKS:
-        ts, typescript, node   Node.js 22, TypeScript, pnpm, Yarn, Bun, Biome
-        go, golang             Go, gopls, Air, golangci-lint, Delve
-        py, python, uv         Python 3, uv, Ruff, Pyright, Black
-        rust, rs, cargo        Rust, Cargo, rust-analyzer, Clippy, rustfmt, pkg-config
-        c, cpp, c++            GCC, Make, CMake, pkg-config, clang tools, GDB, Valgrind
-        flutter, dart          Flutter, JDK 17, Android tools
-        nix, flake             Alejandra, nixfmt, nil, deadnix, statix, nix-prefetch-github
+      ${helpStackLines}
 
       CUSTOM TEMPLATES:
         Drop a directory containing a flake.nix into:
@@ -55,46 +130,36 @@
       EOF
       }
 
-      list_stacks() {
-        cat <<'EOF'
-      Available development stacks:
-        ts       (aliases: typescript, node, nodejs, js)
-                 TypeScript, Node.js 22, pnpm, yarn, bun, biome
-        go       (aliases: golang)
-                 Go, gopls, air, golangci-lint, delve
-        py       (aliases: python, uv)
-                 Python 3, uv, ruff, pyright, black
-        rust     (aliases: rs, cargo)
-                 Rust, cargo, rust-analyzer, clippy, rustfmt
-        c        (aliases: cpp, c++)
-                 C/C++, GCC, gnumake, cmake, clang-tools, gdb, valgrind
-        flutter  (aliases: dart)
-                 Flutter, Dart, JDK 17, Android SDK tools
-        nix      (aliases: flake)
-                 Alejandra, nixfmt, nil, deadnix, statix, nix-prefetch-github
-      EOF
-
+      user_template_names() {
         if [ -d "$USER_TEMPLATES_DIR" ]; then
-          echo ""
-          echo "User custom templates ($USER_TEMPLATES_DIR):"
           for d in "$USER_TEMPLATES_DIR"/*; do
             if [ -d "$d" ]; then
-              echo "  * $(basename "$d")"
+              basename "$d"
             fi
           done
         fi
       }
 
+      list_stacks() {
+        cat <<'EOF'
+      Available development stacks:
+      ${listStackLines}
+      EOF
+
+        custom_list=$(user_template_names)
+        if [ -n "$custom_list" ]; then
+          echo ""
+          echo "User custom templates ($USER_TEMPLATES_DIR):"
+          while IFS= read -r name; do
+            echo "  * $name"
+          done <<< "$custom_list"
+        fi
+      }
+
       resolve_alias() {
         case "$1" in
-          ts|typescript|node|nodejs|js) echo "ts" ;;
-          go|golang)                   echo "go" ;;
-          py|python|uv)                echo "py" ;;
-          rust|rs|cargo)               echo "rust" ;;
-          c|cpp|"c++")                 echo "c" ;;
-          flutter|dart)                echo "flutter" ;;
-          nix|flake)                   echo "nix" ;;
-          *)                           echo "$1" ;;
+      ${aliasCaseLines}
+          *) echo "$1" ;;
         esac
       }
 
@@ -109,7 +174,7 @@
             show_help
             exit 0
             ;;
-          -l|--list|list)
+          -l|--list)
             list_stacks
             exit 0
             ;;
@@ -143,16 +208,18 @@
           exit 1
         fi
 
-        CHOICE=$(cat <<'EOF' | fzf --prompt="Select Tech Stack > " --height=45% --layout=reverse --border --inline-info || true
-      ts       · TypeScript, Node.js, pnpm, Bun, Biome
-      go       · Go, gopls, Air, golangci-lint, Delve
-      py       · Python, uv, Ruff, Pyright, Black
-      rust     · Rust, Cargo, rust-analyzer, Clippy, rustfmt
-      c        · C/C++, GCC, CMake, Clang-tools, GDB, Valgrind
-      flutter  · Flutter, Dart, JDK 17, Android tools
-      nix      · Alejandra, nixfmt, nil, Deadnix, Statix, nix-prefetch-github
+        PICKER_LIST=$(cat <<'EOF'
+      ${fzfStackLines}
       EOF
       )
+        custom_list=$(user_template_names)
+        if [ -n "$custom_list" ]; then
+          while IFS= read -r name; do
+            PICKER_LIST="$PICKER_LIST"$'\n'"$(printf '%-8s · User custom template' "$name")"
+          done <<< "$custom_list"
+        fi
+
+        CHOICE=$(printf '%s\n' "$PICKER_LIST" | fzf --prompt="Select Tech Stack > " --height=45% --layout=reverse --border --inline-info || true)
 
         if [ -z "$CHOICE" ]; then
           echo "No stack selected. Aborting."
@@ -218,13 +285,19 @@
       EOF
 
       # Ensure generated state and build results stay untracked.
+      append_gitignore() {
+        local entry="$1"
+        if ! grep -qxF "$entry" .gitignore; then
+          if [ -s .gitignore ] && [ "$(tail -c1 .gitignore | wc -l)" -eq 0 ]; then
+            printf '\n' >> .gitignore
+          fi
+          printf '%s\n' "$entry" >> .gitignore
+        fi
+      }
+
       if [ -f .gitignore ]; then
-        if ! grep -qxF ".direnv/" .gitignore; then
-          printf "\n.direnv/\n" >> .gitignore
-        fi
-        if ! grep -qxF "result" .gitignore; then
-          printf "result\n" >> .gitignore
-        fi
+        append_gitignore ".direnv/"
+        append_gitignore "result"
       else
         cat <<'EOF' > .gitignore
       .direnv/
@@ -256,23 +329,7 @@
 
     local -a stacks
     stacks=(
-      'ts:TypeScript & Node.js (pnpm, bun, biome)'
-      'typescript:TypeScript & Node.js'
-      'node:Node.js'
-      'go:Go development (gopls, air, delve)'
-      'golang:Go development'
-      'py:Python & uv (ruff, pyright, black)'
-      'python:Python & uv'
-      'uv:Python with uv package manager'
-      'rust:Rust development (cargo, rust-analyzer, clippy)'
-      'rs:Rust development'
-      'cargo:Rust development'
-      'c:C/C++ development (gcc, cmake, gdb)'
-      'cpp:C++ development'
-      'flutter:Flutter & Dart mobile development'
-      'dart:Flutter & Dart mobile development'
-      'nix:Nix tooling & formatting (alejandra, nixfmt, nil, deadnix, statix)'
-      'flake:Nix flake tooling'
+    ${zshStackEntries}
     )
 
     _arguments -s \

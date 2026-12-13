@@ -11,7 +11,7 @@ Module files in `modules/` and `hosts/` are discovered automatically via `import
 | Host | Role | Description |
 | :--- | :--- | :--- |
 | **`powerhouse`** | Workstation | Intel + NVIDIA, UWSM Hyprland, Dual-boot, Dev, Agents, Extras |
-| **`homelab`** | Server | AMD + Disko Btrfs, Tailscale Serve, Glance, NAS, Vaultwarden, Media |
+| **`homelab`** | Server | AMD + Disko Btrfs, Desktop + Tailscale Serve, Glance, NAS, Vaultwarden, Media |
 | **`portable`** | Laptop | AMD Mobile, Desktop, Dev, Work Laptop |
 | **`template`** | Scaffold | Minimal starting point for new machines |
 
@@ -21,12 +21,13 @@ Module files in `modules/` and `hosts/` are discovered automatically via `import
 
 | Directory | Layer | Purpose |
 | :--- | :--- | :--- |
-| `modules/system/` | System | Boot (Limine), audio, virtualization, docker, hardware |
-| `modules/home/desktop/` | Desktop | Hyprland (Lua config), UWSM, Waybar, Rofi, Dunst |
+| `modules/system/` | System | Options, overlays, boot (Limine), audio, virtualization, docker, hardware, desktop |
+| `modules/home/desktop/` | Desktop | Hyprland (Lua config), UWSM, Waybar, Rofi, Dunst, AWWW |
 | `modules/home/shell/` | Shell | Zsh, Starship, fzf, CLI tools |
-| `modules/home/productivity/` | User Apps | GUI programs, coding toolchains, LazyVim, AI agents, `mkenv` |
-| `hosts/homelab/server/` | Homelab | Glance, Tailscale Serve, Vaultwarden, qBittorrent, Immich, NAS |
-| `scripts/extra/` | Extras | Modular standalone tasks (`xinu`, `stealth`) toggled via options |
+| `modules/home/entertainment/` | Media & Gaming | Social apps (Vesktop, Spotify), MangoHud, Heroic, Gamescope |
+| `modules/home/productivity/` | User Apps & Dev | GUI apps, coding toolchains, LazyVim, `mkenv`, imperative AI agents (`npx` skills/extensions) |
+| `hosts/homelab/server/` | Homelab | Glance, Tailscale Serve, Vaultwarden, qBittorrent, Immich, NAS, CouchDB |
+| `scripts/extra/` | Extras | Modular standalone tasks (`xinu`, `stealth`) toggled via `var.extra.*` |
 
 ---
 
@@ -36,6 +37,12 @@ Hosts configure capabilities in `hosts/<name>/default.nix`:
 
 ```nix
 var = {
+  flakePath = "/home/you/.config/flint";
+  browserHomepage = "https://your-dashboard.example/";
+  git = {
+    name = "Your Name";
+    email = "you@example.com";
+  };
   cpu = "intel";
   gpu = "nvidia";
   features = {
@@ -46,9 +53,10 @@ var = {
     docker = true;
     libvirt = true;
     coding = true;
-    agents = true;
     tools = true;
     creative = true;
+    agents = true;
+    complementary = true;
   };
   extra = {
     xinu = false;     # QEMU/TFTP Xinu OS lab environment
@@ -65,7 +73,7 @@ var = {
 # Rebuild and switch system
 nh os switch
 
-# Validate code, formatting, ShellCheck, and dry-build evaluations
+# Validate code, formatting, ShellCheck, Biome, Lua, and dry-build evaluations
 ./scripts/check.sh [host]
 
 # Scaffold a project dev environment (via direnv + flakes)

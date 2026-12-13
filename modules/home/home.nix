@@ -7,30 +7,29 @@
     ...
   }: let
     flakePath = osConfig.var.flakePath or "${config.home.homeDirectory}/.config/flint";
+    desktop = osConfig.var.features.desktop or false;
   in {
     xdg.enable = true;
 
     home = {
       stateVersion = "26.05";
 
-      sessionVariables = {
-        EDITOR = "nvim";
-        FLINT_DIR = flakePath;
-        NH_FLAKE = flakePath;
+      sessionVariables =
+        {
+          # Tool configs
+          WGETRC = "$HOME/.config/wgetrc";
+          DOCKER_CONFIG = "$HOME/.config/docker";
+        }
+        // lib.optionalAttrs desktop {
+          # NVIDIA & OpenGL cache
+          CUDA_CACHE_PATH = "$HOME/.cache/nv";
+          __GL_SHADER_DISK_CACHE_PATH = "$HOME/.cache/nv";
 
-        # NVIDIA & OpenGL cache
-        CUDA_CACHE_PATH = "$HOME/.cache/nv";
-        __GL_SHADER_DISK_CACHE_PATH = "$HOME/.cache/nv";
+          # Xwayland compatibility cache. Hyprland remains the only session.
+          XCOMPOSECACHE = "$HOME/.cache/X11/compose";
+        };
 
-        # Xwayland compatibility cache. Hyprland remains the only session.
-        XCOMPOSECACHE = "$HOME/.cache/X11/compose";
-
-        # Tool configs
-        WGETRC = "$HOME/.config/wgetrc";
-        DOCKER_CONFIG = "$HOME/.config/docker";
-      };
-
-      pointerCursor = {
+      pointerCursor = lib.mkIf desktop {
         enable = true;
         name = "Bibata-Modern-Classic";
         package = pkgs.bibata-cursors;
@@ -44,10 +43,28 @@
       file = {
         ".zshenv".enable = false;
       };
+
+      activation.setupExtra = lib.hm.dag.entryAfter ["writeBoundary"] ''
+        if [[ ! -v DRY_RUN ]]; then
+          export PATH="/run/current-system/sw/bin:${lib.makeBinPath [pkgs.git pkgs.nix pkgs.bash pkgs.coreutils]}:$PATH:$HOME/.local/bin"
+          ${lib.optionalString (osConfig.var.extra.xinu or false) ''
+          if [[ -x "${flakePath}/scripts/extra/xinu.sh" ]]; then
+            echo "==> Running extra/xinu.sh..."
+            "${flakePath}/scripts/extra/xinu.sh" || true
+          fi
+        ''}
+          ${lib.optionalString (osConfig.var.extra.stealth or false) ''
+          if [[ -x "${flakePath}/scripts/extra/stealth.sh" ]]; then
+            echo "==> Running extra/stealth.sh..."
+            "${flakePath}/scripts/extra/stealth.sh" || true
+          fi
+        ''}
+        fi
+      '';
     };
 
     # Relocate .gtkrc-2.0 and .Xresources away from $HOME
-    gtk = {
+    gtk = lib.mkIf desktop {
       enable = true;
       theme = {
         name = "adw-gtk3-dark";
@@ -96,7 +113,7 @@
       '';
     };
 
-    dconf.settings = {
+    dconf.settings = lib.mkIf desktop {
       "org/gnome/desktop/interface" = {
         color-scheme = "prefer-dark";
         gtk-theme = "adw-gtk3-dark";
@@ -116,31 +133,13 @@
       };
     };
 
-    qt = {
+    qt = lib.mkIf desktop {
       enable = true;
       platformTheme.name = "gtk3";
       style.name = "adwaita-dark";
     };
 
-    xresources.path = "${config.xdg.configHome}/X11/Xresources";
-
-    home.activation.setupExtra = lib.hm.dag.entryAfter ["writeBoundary"] ''
-      if [[ ! -v DRY_RUN ]]; then
-        export PATH="/run/current-system/sw/bin:${lib.makeBinPath [pkgs.git pkgs.nix pkgs.bash pkgs.coreutils]}:$PATH:$HOME/.local/bin"
-        ${lib.optionalString (osConfig.var.extra.xinu or false) ''
-        if [[ -x "${flakePath}/scripts/extra/xinu.sh" ]]; then
-          echo "==> Running extra/xinu.sh..."
-          "${flakePath}/scripts/extra/xinu.sh" || true
-        fi
-      ''}
-        ${lib.optionalString (osConfig.var.extra.stealth or false) ''
-        if [[ -x "${flakePath}/scripts/extra/stealth.sh" ]]; then
-          echo "==> Running extra/stealth.sh..."
-          "${flakePath}/scripts/extra/stealth.sh" || true
-        fi
-      ''}
-      fi
-    '';
+    xresources.path = lib.mkIf desktop "${config.xdg.configHome}/X11/Xresources";
 
     programs.home-manager.enable = true;
   };

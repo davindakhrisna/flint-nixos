@@ -1,18 +1,31 @@
 {
+  flake.nixosModules.default = {
+    self,
+    inputs,
+    ...
+  }: {
+    imports =
+      [
+        inputs.home-manager.nixosModules.home-manager
+      ]
+      ++ (with self.nixosModules; [
+        options
+        overlays
+        base
+        boot
+        security
+        networking
+        audio
+        containers
+        compute
+        gaming
+        hardware
+        desktop
+      ]);
+  };
+
+  # Backwards-compatible alias for hosts referencing self.nixosModules.system
   flake.nixosModules.system = {self, ...}: {
-    imports = with self.nixosModules; [
-      options
-      base
-      boot
-      security
-      networking
-      audio
-      containers
-      compute
-      gaming
-      hardware
-      desktop
-      utils
-    ];
+    imports = [self.nixosModules.default];
   };
 }

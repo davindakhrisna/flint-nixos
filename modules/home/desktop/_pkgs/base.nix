@@ -5,6 +5,9 @@
   osConfig ? {},
   ...
 }: let
+  enabled = osConfig.var.features.desktop or false;
+  browserHomepage = osConfig.var.browserHomepage or null;
+
   startHyprland = lib.hiPrio (pkgs.writeShellScriptBin "start-hyprland" ''
     if ! ${pkgs.uwsm}/bin/uwsm check may-start; then
       echo "A UWSM session cannot be started from this login context." >&2
@@ -48,226 +51,202 @@
 in {
   imports = lib.optional (inputs ? helium) inputs.helium.homeModules.default;
 
-  home.packages = with pkgs;
-    [
-      # Launchers & Secrets
-      rofi
-      rbw
-      rofi-rbw-wayland
-      wtype
-      pinentry-gnome3
-      lua
+  config = lib.mkIf enabled {
+    home.packages = with pkgs;
+      [
+        # Launchers & Secrets
+        rofi
+        rbw
+        rofi-rbw-wayland
+        wtype
+        pinentry-gnome3
+        lua
 
-      # File manager & network storage
-      kdePackages.dolphin
-      kdePackages.kio-extras
-      kdePackages.kio-fuse
-      kdePackages.kwallet
-      kdePackages.kwalletmanager
+        # File manager & network storage
+        kdePackages.dolphin
+        kdePackages.kio-extras
+        kdePackages.kio-fuse
 
-      # AppImages
-      gearlever
-      # Missing from nixpkgs gearlever; required by its unsquashfs extraction fallback
-      (writeShellScriptBin "get_appimage_offset" ''
-        set -euo pipefail
-        LC_ALL=C ${bintools}/bin/readelf -h -- "$1" | ${gawk}/bin/awk '
-          /Start of section headers:/ { shoff = $5 }
-          /Size of section headers:/  { shentsize = $5 }
-          /Number of section headers:/ { shnum = $5 }
-          END {
-            if (shoff == "" || shentsize == "" || shnum == "") exit 1
-            printf "%d\n", shoff + shentsize * shnum
-          }
-        '
-      '')
+        # AppImages
+        gearlever
 
-      # Audio & Bluetooth
-      wiremix
-      bluetui
-      gazelle-tui
+        # Audio & Bluetooth
+        wiremix
+        bluetui
+        netpala
 
-      # Display & Monitor Management
-      hyprmon
-      wlr-randr
-      hyprsunset
-      socat
+        # Display & Monitor Management
+        hyprmon
+        wlr-randr
+        hyprsunset
+        socat
 
-      # Screenshots & Recording
-      grim
-      slurp
-      satty
-      wl-screenrec
-      hyprpicker
-      imagemagick
+        # Screenshots & Recording
+        grim
+        slurp
+        satty
+        wl-screenrec
+        hyprpicker
+        imagemagick
 
-      # System
-      polkit_gnome
-      wlrctl
+        # System
+        polkit_gnome
+        wlrctl
 
-      # Theme assets
-      bibata-cursors
-      papirus-icon-theme
-      adw-gtk3
-      gsettings-desktop-schemas
-      kitty
-      startHyprland
-      flintLaunch
-    ]
-    ++ lib.optionals (osConfig.var.extra.stealth or false) [
-      (writeShellScriptBin "flint-stealth" ''
-        exec "$HOME/.local/bin/stealth" "$@"
-      '')
-    ]
-    ++ [
-      (writeShellScriptBin "flint-rofi-tools" ''
-        exec "$HOME/.config/hypr/scripts/rofi-tools.sh" "$@"
-      '')
-      (writeShellScriptBin "flint-wallpaper-picker" ''
-        exec "$HOME/.config/awww/wallpaper-picker.sh" "$@"
-      '')
-      (writeShellScriptBin "flint-powermenu" ''
-        exec "$HOME/.config/hypr/scripts/powermenu.sh" "$@"
-      '')
-      (writeShellScriptBin "flint-reload-desktop" ''
-        exec "$HOME/.config/hypr/scripts/reload-desktop.sh" "$@"
-      '')
-    ];
-
-  programs = {
-    btop.enable = true;
-
-    helium = {
-      enable = true;
-
-      flags = [
-        "--ozone-platform=wayland"
-        "--enable-features=WaylandWindowDecorations"
-        "--load-extension=${lib.concatStringsSep "," (map toString (builtins.attrValues heliumExtensions))}"
+        # Theme & Terminal
+        gsettings-desktop-schemas
+        kitty
+        startHyprland
+        flintLaunch
+      ]
+      ++ lib.optionals (osConfig.var.extra.stealth or false) [
+        (writeShellScriptBin "flint-stealth" ''
+          exec "$HOME/.local/bin/stealth" "$@"
+        '')
+      ]
+      ++ [
+        (writeShellScriptBin "flint-rofi-tools" ''
+          exec "$HOME/.config/hypr/scripts/rofi-tools.sh" "$@"
+        '')
+        (writeShellScriptBin "flint-wallpaper-picker" ''
+          exec "$HOME/.config/awww/wallpaper-picker.sh" "$@"
+        '')
+        (writeShellScriptBin "flint-powermenu" ''
+          exec "$HOME/.config/hypr/scripts/powermenu.sh" "$@"
+        '')
+        (writeShellScriptBin "flint-reload-desktop" ''
+          exec "$HOME/.config/hypr/scripts/reload-desktop.sh" "$@"
+        '')
       ];
 
-      policies = {
-        BrowserSignin = 0;
-        SyncDisabled = true;
-        SigninAllowed = false;
+    programs = {
+      btop.enable = true;
 
-        PasswordManagerEnabled = false;
-        AutofillAddressEnabled = false;
-        AutofillCreditCardEnabled = false;
-        SafeBrowsingEnabled = true;
-        MetricsReportingEnabled = false;
-        SpellCheckServiceEnabled = false;
-        DefaultCookiesSetting = 1;
-        DefaultGeolocationSetting = 2;
-        DefaultNotificationsSetting = 2;
-        DefaultPopupsSetting = 2;
+      helium = {
+        enable = true;
 
-        DefaultBrowserSettingEnabled = false;
-        DeveloperToolsAvailability = 1;
-
-        DefaultSearchProviderEnabled = true;
-        DefaultSearchProviderName = "Duckduckgo";
-        DefaultSearchProviderSearchURL = "https://www.duckduckgo.com/?q={searchTerms}";
-        DefaultSearchProviderSuggestURL = "https://www.duckduckgo.com/?q={searchTerms}";
-
-        HomepageIsNewTabPage = false;
-        HomepageLocation = "https://homelab.auxois-searobin.ts.net/";
-        ShowHomeButton = true;
-        RestoreOnStartup = 4;
-        RestoreOnStartupURLs = [
-          "https://homelab.auxois-searobin.ts.net/"
+        flags = [
+          "--ozone-platform=wayland"
+          "--enable-features=WaylandWindowDecorations"
+          "--load-extension=${lib.concatStringsSep "," (map toString (builtins.attrValues heliumExtensions))}"
         ];
 
-        BookmarkBarEnabled = false;
+        policies =
+          {
+            BrowserSignin = 0;
+            SyncDisabled = true;
+            SigninAllowed = false;
+
+            PasswordManagerEnabled = false;
+            AutofillAddressEnabled = false;
+            AutofillCreditCardEnabled = false;
+            SafeBrowsingEnabled = true;
+            MetricsReportingEnabled = false;
+            SpellCheckServiceEnabled = false;
+            DefaultCookiesSetting = 1;
+            DefaultGeolocationSetting = 2;
+            DefaultNotificationsSetting = 2;
+            DefaultPopupsSetting = 2;
+
+            DefaultBrowserSettingEnabled = false;
+            DeveloperToolsAvailability = 1;
+
+            DefaultSearchProviderEnabled = true;
+            DefaultSearchProviderName = "Duckduckgo";
+            DefaultSearchProviderSearchURL = "https://www.duckduckgo.com/?q={searchTerms}";
+            DefaultSearchProviderSuggestURL = "https://www.duckduckgo.com/?q={searchTerms}";
+
+            BookmarkBarEnabled = false;
+          }
+          // lib.optionalAttrs (browserHomepage != null) {
+            HomepageIsNewTabPage = false;
+            HomepageLocation = browserHomepage;
+            ShowHomeButton = true;
+            RestoreOnStartup = 4;
+            RestoreOnStartupURLs = [browserHomepage];
+          };
       };
     };
-  };
 
-  xdg = {
-    configFile = {
-      "rofi" = {
-        source = ./config/rofi;
-        recursive = true;
-        force = true;
+    xdg = {
+      configFile = {
+        "rofi" = {
+          source = ./config/rofi;
+          recursive = true;
+          force = true;
+        };
+        "kitty" = {
+          source = ./config/kitty;
+          recursive = true;
+          force = true;
+        };
+        "kdeglobals" = {
+          force = true;
+          text = ''
+            [General]
+            TerminalApplication=kitty
+            TerminalService=kitty.desktop
+          '';
+        };
+        "systemd/user/xdg-desktop-portal-gtk.service.d/theme.conf" = {
+          force = true;
+          text = ''
+            [Service]
+            Environment=GTK_THEME=adw-gtk3-dark
+          '';
+        };
       };
-      "kitty" = {
-        source = ./config/kitty;
-        recursive = true;
-        force = true;
-      };
-      "kwalletrc" = {
+
+      dataFile."applications/helium.desktop" = {
         force = true;
         text = ''
-          [Wallet]
-          Default Wallet=kdewallet
-          Enabled=false
+          [Desktop Entry]
+          Type=Application
+          Version=1.0
+          Name=Helium
+          GenericName=Web Browser
+          Comment=Browse the web
+          Exec=helium --ozone-platform=wayland --force-dark-mode %U
+          Icon=helium
+          Terminal=false
+          Categories=Network;WebBrowser;
+          MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+          StartupNotify=true
+          StartupWMClass=Helium
         '';
       };
-      "kdeglobals" = {
-        force = true;
-        text = ''
-          [General]
-          TerminalApplication=kitty
-          TerminalService=kitty.desktop
-        '';
-      };
-      "systemd/user/xdg-desktop-portal-gtk.service.d/theme.conf" = {
-        force = true;
-        text = ''
-          [Service]
-          Environment=GTK_THEME=adw-gtk3-dark
-        '';
+
+      mimeApps = {
+        enable = true;
+        defaultApplications = {
+          "text/html" = "helium.desktop";
+          "text/xml" = "helium.desktop";
+          "application/xhtml+xml" = "helium.desktop";
+          "x-scheme-handler/http" = "helium.desktop";
+          "x-scheme-handler/https" = "helium.desktop";
+          "x-scheme-handler/about" = "helium.desktop";
+          "x-scheme-handler/unknown" = "helium.desktop";
+          "x-scheme-handler/discord" = "vesktop.desktop";
+          "application/vnd.appimage" = "it.mijorus.gearlever.desktop";
+          "application/x-iso9660-appimage" = "it.mijorus.gearlever.desktop";
+        };
       };
     };
 
-    dataFile."applications/helium.desktop" = {
-      force = true;
-      text = ''
-        [Desktop Entry]
-        Type=Application
-        Version=1.0
-        Name=Helium
-        GenericName=Web Browser
-        Comment=Browse the web
-        Exec=helium --ozone-platform=wayland --force-dark-mode %U
-        Icon=helium
-        Terminal=false
-        Categories=Network;WebBrowser;
-        MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
-        StartupNotify=true
-        StartupWMClass=Helium
-      '';
-    };
-
-    mimeApps = {
-      enable = true;
-      defaultApplications = {
-        "text/html" = "helium.desktop";
-        "text/xml" = "helium.desktop";
-        "application/xhtml+xml" = "helium.desktop";
-        "x-scheme-handler/http" = "helium.desktop";
-        "x-scheme-handler/https" = "helium.desktop";
-        "x-scheme-handler/about" = "helium.desktop";
-        "x-scheme-handler/unknown" = "helium.desktop";
-        "x-scheme-handler/discord" = "vesktop.desktop";
-        "application/vnd.appimage" = "it.mijorus.gearlever.desktop";
-        "application/x-iso9660-appimage" = "it.mijorus.gearlever.desktop";
+    systemd.user.services.kde-kiod = {
+      Unit = {
+        Description = "KDE I/O daemon";
+        PartOf = ["graphical-session.target"];
+        After = ["graphical-session.target"];
+        ConditionEnvironment = "WAYLAND_DISPLAY";
       };
-    };
-  };
-
-  systemd.user.services.kde-kiod = {
-    Unit = {
-      Description = "KDE I/O daemon";
-      PartOf = ["graphical-session.target"];
-      After = ["graphical-session.target"];
-      ConditionEnvironment = "WAYLAND_DISPLAY";
-    };
-    Install.WantedBy = ["graphical-session.target"];
-    Service = {
-      Type = "simple";
-      ExecStart = "${pkgs.kdePackages.kio}/libexec/kf6/kiod6";
-      Restart = "on-failure";
-      RestartSec = 1;
+      Install.WantedBy = ["graphical-session.target"];
+      Service = {
+        Type = "simple";
+        ExecStart = "${pkgs.kdePackages.kio}/libexec/kf6/kiod6";
+        Restart = "on-failure";
+        RestartSec = 1;
+      };
     };
   };
 }

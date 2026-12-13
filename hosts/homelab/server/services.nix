@@ -1,17 +1,11 @@
-_: {
-  flake.nixosModules.services = {
+{
+  flake.nixosModules.homelab-services = {
     config,
     lib,
     pkgs,
     ...
   }: {
     services = {
-      # AI GUI
-      dsh-web = {
-        enable = true;
-        publicUrl = "https://homelab.auxois-searobin.ts.net:8449";
-      };
-
       # Books, Podcasts, and Audiobooks
       audiobookshelf = {
         enable = true;
@@ -27,12 +21,6 @@ _: {
         host = "127.0.0.1";
         port = 2283;
         mediaLocation = "/var/lib/immich";
-        openFirewall = false;
-      };
-
-      # Movies and TV
-      jellyfin = {
-        enable = true;
         openFirewall = false;
       };
 
@@ -66,6 +54,11 @@ _: {
     };
 
     systemd.services = {
+      vaultwarden.serviceConfig.EnvironmentFile = [
+        "-/run/homelab/vaultwarden.env"
+        config.sops.secrets.vaultwarden_env.path
+      ];
+
       audiobookshelf-bootstrap = lib.mkIf config.services.audiobookshelf.enable {
         description = "Bootstrap Audiobookshelf root user from SOPS";
         after = ["audiobookshelf.service" "sops-nix.service"];
@@ -81,14 +74,13 @@ _: {
           if [ ! -s "${config.sops.secrets.user_password.path}" ]; then
             exit 0
           fi
-          password=$(<"${config.sops.secrets.user_password.path}")
           for _ in {1..30}; do
             if curl -fsS http://127.0.0.1:8000/ping >/dev/null 2>&1; then
               break
             fi
             sleep 1
           done
-          payload=$(python3 -c "import json, sys; print(json.dumps({'newRoot': {'username': 'kryisnn', 'password': sys.argv[1]}}))" "$password")
+          payload=$(python3 -c "import json, sys; print(json.dumps({'newRoot': {'username': 'kryisnn', 'password': sys.stdin.read().rstrip('\r\n')}}))" <"${config.sops.secrets.user_password.path}")
           curl -s -X POST "http://127.0.0.1:8000/init" \
             -H "Content-Type: application/json" \
             --data-binary "$payload" >/dev/null 2>&1 || true
@@ -110,14 +102,13 @@ _: {
           if [ ! -s "${config.sops.secrets.user_password.path}" ]; then
             exit 0
           fi
-          password=$(<"${config.sops.secrets.user_password.path}")
           for _ in {1..30}; do
             if curl -fsS http://127.0.0.1:2283/api/server/ping >/dev/null 2>&1; then
               break
             fi
             sleep 1
           done
-          payload=$(python3 -c "import json, sys; print(json.dumps({'email': 'kryisnn@homelab.local', 'password': sys.argv[1], 'name': 'kryisnn'}))" "$password")
+          payload=$(python3 -c "import json, sys; print(json.dumps({'email': 'kryisnn@homelab.local', 'password': sys.stdin.read().rstrip('\r\n'), 'name': 'kryisnn'}))" <"${config.sops.secrets.user_password.path}")
           curl -s -X POST "http://127.0.0.1:2283/api/auth/admin-sign-up" \
             -H "Content-Type: application/json" \
             --data-binary "$payload" >/dev/null 2>&1 || true

@@ -84,11 +84,19 @@ local function delete_selection(picker)
 				Snacks.notify.error("Save unsaved buffers before deleting " .. entry.original)
 			else
 				local trashed, trash_err = pcall(function()
+					local canonical = (vim.uv.fs_realpath(path) or path):gsub("/+$", "")
+					local normalized = path:gsub("/+$", "")
 					local before = trash_items()
 					gio({ "trash", "--", path })
 					local after, output = trash_items()
 					for uri in pairs(after) do
-						if not before[uri] and output:find(uri .. "\t" .. path .. "\n", 1, true) then
+						if
+							not before[uri]
+							and (
+								output:find(uri .. "\t" .. normalized .. "\n", 1, true)
+								or output:find(uri .. "\t" .. canonical .. "\n", 1, true)
+							)
+						then
 							entry.uri = uri
 							entry.identity = identity(uri)
 							entries[#entries + 1] = entry
@@ -106,11 +114,18 @@ local function delete_selection(picker)
 				end
 			end
 		end
+		if #entries == 0 then
+			vim.fn.delete(batch, "rf")
+		end
 		refresh(picker)
 	end)
 end
 
 local function undo_delete(picker)
+	if vim.fn.executable("gio") == 0 then
+		Snacks.notify.error("GIO is required to restore from Trash")
+		return
+	end
 	local listed, items = pcall(trash_items)
 	if not listed then
 		Snacks.notify.error("Cannot access Trash: " .. tostring(items))
@@ -124,38 +139,38 @@ local function undo_delete(picker)
 		local ok, entries = pcall(function()
 			return vim.json.decode(table.concat(vim.fn.readfile(manifest), "\n"))
 		end)
-		if not ok then
-			Snacks.notify.error("Cannot read recovery history: " .. manifest)
-			return
-		end
-		local restored, pending = 0, false
-		for _, entry in ipairs(entries) do
-			if items[entry.uri] then
-				local checked, current = pcall(identity, entry.uri)
-				if not checked then
-					pending = true
-					Snacks.notify.error("Cannot inspect Trash item: " .. tostring(current))
-				elseif current == entry.identity then
-					local moved, err = pcall(gio, { "trash", "--restore", "--", entry.uri })
-					if moved then
-						restored = restored + 1
-					else
+		if not ok or type(entries) ~= "table" then
+			Snacks.notify.error("Skipping corrupt recovery history: " .. manifest)
+		else
+			local restored, pending = 0, false
+			for _, entry in ipairs(entries) do
+				if items[entry.uri] then
+					local checked, current = pcall(identity, entry.uri)
+					if not checked then
 						pending = true
-						Snacks.notify.error("Cannot restore " .. entry.original .. ": " .. tostring(err))
+						Snacks.notify.error("Cannot inspect Trash item: " .. tostring(current))
+					elseif current == entry.identity then
+						local moved, err = pcall(gio, { "trash", "--restore", "--", entry.uri })
+						if moved then
+							restored = restored + 1
+						else
+							pending = true
+							Snacks.notify.error("Cannot restore " .. entry.original .. ": " .. tostring(err))
+						end
 					end
+					-- Missing/replaced items were emptied or restored outside Neovim.
 				end
-				-- Missing/replaced items were emptied or restored outside Neovim.
 			end
-		end
-		if not pending then
-			vim.fn.delete(vim.fs.dirname(manifest), "rf")
-		end
-		if restored > 0 or pending then
-			refresh(picker)
-			if restored > 0 then
-				Snacks.notify.info("Restored " .. restored .. " item(s)")
+			if not pending then
+				vim.fn.delete(vim.fs.dirname(manifest), "rf")
 			end
-			return
+			if restored > 0 or pending then
+				refresh(picker)
+				if restored > 0 then
+					Snacks.notify.info("Restored " .. restored .. " item(s)")
+				end
+				return
+			end
 		end
 	end
 	Snacks.notify.info("No deleted files to restore")
@@ -182,7 +197,7 @@ return {
 							end,
 							explorer_paste_selection = function(picker)
 								local actions = require("snacks.explorer.actions").actions
-								if picker._flint_cut and #picker:selected() > 0 then
+								if picker._flint_cut and #picker._flint_cut > 0 then
 									picker.list:set_selected(picker._flint_cut)
 									picker._flint_cut = nil
 									actions.explorer_move(picker)

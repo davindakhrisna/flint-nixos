@@ -1,5 +1,5 @@
-_: {
-  flake.nixosModules.browser = {
+{
+  flake.nixosModules.homelab-browser = {
     config,
     lib,
     pkgs,

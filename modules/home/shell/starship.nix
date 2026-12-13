@@ -1,5 +1,5 @@
 {
-  flake.homeModules.utils-starship = {osConfig ? {}, ...}: {
+  flake.homeModules.shell-starship = {osConfig ? {}, ...}: {
     programs.starship = {
       enable = true;
       enableZshIntegration = true;

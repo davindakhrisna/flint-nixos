@@ -1,5 +1,5 @@
-_: {
-  flake.nixosModules.couchdb = {
+{
+  flake.nixosModules.homelab-couchdb = {
     pkgs,
     lib,
     config,

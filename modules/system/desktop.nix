@@ -4,19 +4,32 @@
     lib,
     pkgs,
     ...
-  }: {
+  }: let
+    browserHomepage = config.var.browserHomepage;
+    browserPolicyJson = builtins.toJSON {
+      HomepageIsNewTabPage = false;
+      HomepageLocation = browserHomepage;
+      ShowHomeButton = true;
+      RestoreOnStartup = 4;
+      RestoreOnStartupURLs = [browserHomepage];
+    };
+  in {
     config = lib.mkIf config.var.features.desktop {
-      # Hyprland UWSM
-      programs.hyprland = {
-        enable = true;
-        withUWSM = true;
-        xwayland.enable = true;
-      };
+      programs = {
+        # Hyprland UWSM
+        hyprland = {
+          enable = true;
+          withUWSM = true;
+          xwayland.enable = true;
+        };
 
-      # AppImage execution (FUSE + binfmt via appimage-run)
-      programs.appimage = {
-        enable = true;
-        binfmt = true;
+        chromium.enable = true;
+
+        # AppImage execution (FUSE + binfmt via appimage-run)
+        appimage = {
+          enable = true;
+          binfmt = true;
+        };
       };
 
       # Display Manager
@@ -43,12 +56,8 @@
         QT_STYLE_OVERRIDE = "adwaita-dark";
       };
 
-      # PAM authentication for Hyprlock and KWallet auto-unlock
-      security.pam.services = {
-        hyprlock.kwallet.enable = true;
-        ly.kwallet.enable = true;
-        login.kwallet.enable = true;
-      };
+      # PAM authentication for Hyprlock
+      security.pam.services.hyprlock = {};
 
       hardware.bluetooth = {
         enable = config.var.features.bluetooth;
@@ -60,25 +69,9 @@
       boot.kernelParams = lib.optional config.var.features.bluetooth "btusb.enable_autosuspend=0";
 
       # Browser Enterprise Policies (System-wide for Chromium/Helium)
-      environment.etc = {
-        "chromium/policies/managed/helium.json".text = builtins.toJSON {
-          HomepageIsNewTabPage = false;
-          HomepageLocation = "https://homelab.auxois-searobin.ts.net/";
-          ShowHomeButton = true;
-          RestoreOnStartup = 4;
-          RestoreOnStartupURLs = [
-            "https://homelab.auxois-searobin.ts.net/"
-          ];
-        };
-        "helium/policies/managed/helium.json".text = builtins.toJSON {
-          HomepageIsNewTabPage = false;
-          HomepageLocation = "https://homelab.auxois-searobin.ts.net/";
-          ShowHomeButton = true;
-          RestoreOnStartup = 4;
-          RestoreOnStartupURLs = [
-            "https://homelab.auxois-searobin.ts.net/"
-          ];
-        };
+      environment.etc = lib.mkIf (browserHomepage != null) {
+        "chromium/policies/managed/helium.json".text = browserPolicyJson;
+        "helium/policies/managed/helium.json".text = browserPolicyJson;
       };
 
       # Global Fonts & Glyphs

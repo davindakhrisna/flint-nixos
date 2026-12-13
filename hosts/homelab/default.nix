@@ -12,19 +12,8 @@
       ./_hardware.nix
       ./_disko.nix
       inputs.disko.nixosModules.disko
-      inputs.home-manager.nixosModules.home-manager
-      {
-        home-manager = {
-          useGlobalPkgs = true;
-          useUserPackages = true;
-          extraSpecialArgs = {inherit inputs self;};
-          backupFileExtension = "backup";
-        };
-      }
-
-      # Services
       self.nixosModules.system
-      self.nixosModules.server
+      self.nixosModules.homelab-server
 
       ({
         pkgs,
@@ -36,7 +25,6 @@
 
         security.sudo.wheelNeedsPassword = false;
         networking.hostName = "homelab";
-
         time.timeZone = "Asia/Jakarta";
         i18n.defaultLocale = "en_US.UTF-8";
 
@@ -63,6 +51,11 @@
 
         var = {
           flakePath = "/home/kryisnn/.config/flint";
+          browserHomepage = "https://homelab.auxois-searobin.ts.net/";
+          git = {
+            name = "davindakhrisna";
+            email = "arpeggio.gns@gmail.com";
+          };
           cpu = "amd";
           gpu = "amd";
           features = {
@@ -72,11 +65,13 @@
             audio = true;
             bluetooth = false;
 
+            # Mesh VPN
+            tailscale = true;
+
             # AI
             ollama = false;
 
             # Virtualization
-            tailscale = true;
             docker = true;
             waydroid = false;
             libvirt = true;
@@ -87,9 +82,12 @@
 
             # Coding
             coding = true;
-            agents = true;
             tools = true;
-            creative = true;
+            creative = false;
+
+            # Agents
+            agents = true;
+            complementary = true;
           };
 
           extra = {
@@ -99,18 +97,7 @@
         };
 
         home-manager.users.kryisnn = {lib, ...}: {
-          imports = with self.homeModules; [
-            home-manager
-            desktop
-            shell
-            productivity
-            entertainment-social
-            entertainment-gaming
-            coding
-            agents
-            tools
-            creative
-          ];
+          imports = [self.homeModules.default];
 
           services.hypridle.enable = lib.mkForce false;
           xdg.configFile."hypr/modules/lid.lua".text = ''

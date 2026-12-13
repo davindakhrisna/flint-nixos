@@ -8,17 +8,6 @@
     specialArgs = {inherit inputs self;};
     modules = [
       ./_hardware.nix
-      inputs.home-manager.nixosModules.home-manager
-      {
-        home-manager = {
-          useGlobalPkgs = true;
-          useUserPackages = true;
-          extraSpecialArgs = {inherit inputs self;};
-          backupFileExtension = "backup";
-        };
-      }
-
-      # System modules
       self.nixosModules.system
 
       # Host-specific Configuration
@@ -36,15 +25,19 @@
             "seat"
             "wheel"
             "networkmanager"
-            "docker"
             "adbusers"
-            "libvirtd"
           ];
         };
 
         # Hardware & Flake Path
         var = {
           flakePath = "/etc/nixos"; # CHANGEME: Path to your flake repository
+          # browserHomepage = "https://your-dashboard.example/";
+          git = {
+            name = "Your Name"; # CHANGEME
+            email = "you@example.com"; # CHANGEME
+          };
+
           # CHANGEME: your hardware specs
           cpu = "intel"; # intel/amd/null
           gpu = "amd"; # nvidia/amd/intel/null
@@ -86,9 +79,12 @@
 
             # Coding
             coding = true;
-            agents = true;
             tools = true;
             creative = true;
+
+            # Agents
+            agents = true;
+            complementary = true;
           };
 
           extra = {
@@ -98,19 +94,8 @@
         };
 
         # User Configuration (Home Manager level)
-        home-manager.users.yourusername = {...}: {
-          imports = with self.homeModules; [
-            home-manager
-            desktop
-            shell
-            productivity
-            entertainment-social
-            entertainment-gaming
-            coding
-            agents
-            tools
-            creative
-          ];
+        home-manager.users.yourusername = {
+          imports = [self.homeModules.default];
         };
 
         system.stateVersion = "26.05";

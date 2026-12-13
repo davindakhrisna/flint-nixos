@@ -1,10 +1,14 @@
 {
-  flake.homeModules.utils-zsh = {
+  flake.homeModules.shell-zsh = {
     pkgs,
     lib,
     config,
+    osConfig ? {},
     ...
-  }: {
+  }: let
+    desktop = osConfig.var.features.desktop or false;
+    coding = osConfig.var.features.coding or false;
+  in {
     home.sessionVariables = {
       COLORTERM = "truecolor";
       MANPAGER = "sh -c 'col -bx | bat -l man -p'";
@@ -73,73 +77,75 @@
 
       setOptions = [
         "NOBEEP"
-        "AUTOCD"
         "NUMERIC_GLOB_SORT"
       ];
 
       profileExtra = lib.optionalString (config.home.sessionPath != []) ''
         # User-managed commands must take precedence over same-named binaries
-        # from the system profile.  In particular, Flint's start-hyprland
-        # wrapper enters the session through UWSM; Hyprland also ships a direct
-        # launcher with that name which does not activate graphical-session.
+        # from the system profile. In particular, Flint's start-hyprland
+        # wrapper enters the session through UWSM.
+        typeset -U path PATH
         export PATH="${lib.concatStringsSep ":" config.home.sessionPath}''${PATH:+:$PATH}"
       '';
 
-      shellAliases = {
-        # Change default
-        vim = "nvim";
-        vi = "nvim";
-        mkdir = "mkdir -p";
-        nix-shell = "nix-shell --command zsh";
-        diff = "diff --color=auto";
-        tree = "eza --icons=always --tree --no-quotes";
+      shellAliases =
+        {
+          # Change default
+          mkdir = "mkdir -p";
+          nix-shell = "nix-shell --command zsh";
+          diff = "diff --color=auto";
+          tree = "eza --icons=always --tree --no-quotes";
 
-        # Shortcuts
-        open = "${pkgs.xdg-utils}/bin/xdg-open";
-        start-hyprland = "${config.home.profileDirectory}/bin/start-hyprland";
-        ncdu-clean = "ncdu ~";
+          # Shortcuts
+          open = "${pkgs.xdg-utils}/bin/xdg-open";
+          ncdu-clean = "ncdu ~";
 
-        notes = "nvim ~/Notes/index.md --cmd 'cd ~/Notes' -c ':lua Snacks.picker.smart()'";
+          # Git
+          ga = "git add";
+          gc = "git commit";
+          gp = "git push";
+          gpl = "git pull";
+          gs = "git status";
+          gd = "git diff";
+          gco = "git checkout";
+          gcb = "git checkout -b";
+          gbr = "git branch";
+          grs = "git reset HEAD~1";
+          grh = "git reset --hard HEAD~1";
+          gaa = "git add .";
+          gcm = "git commit -m";
 
-        # Git
-        g = "lazygit";
-        ga = "git add";
-        gc = "git commit";
-        gp = "git push";
-        gpl = "git pull";
-        gs = "git status";
-        gd = "git diff";
-        gco = "git checkout";
-        gcb = "git checkout -b";
-        gbr = "git branch";
-        grs = "git reset HEAD~1";
-        grh = "git reset --hard HEAD~1";
-        gaa = "git add .";
-        gcm = "git commit -m";
+          # Nix & System Management (nh)
+          nos = "nh os switch --show-activation-logs";
+          not = "nh os test";
+          nob = "nh os boot";
+          nclean = "nh clean all";
+          ncheck = "nix flake check \${FLINT_DIR:-\$HOME/.config/flint} --no-build";
+          nup = "nix flake update --flake \${FLINT_DIR:-\$HOME/.config/flint}";
 
-        # Nix & System Management (nh)
-        nos = "nh os switch --show-activation-logs";
-        not = "nh os test";
-        nob = "nh os boot";
-        nclean = "nh clean all";
-        ncheck = "nix flake check \${FLINT_DIR:-\$HOME/.config/flint} --no-build";
-        nup = "nix flake update --flake \${FLINT_DIR:-\$HOME/.config/flint}";
+          # Original binaries
+          ocat = "command cat";
+          ols = "command ls";
+          ocd = "builtin cd";
 
-        # Original binaries
-        ocat = "/run/current-system/sw/bin/cat";
-        ols = "/run/current-system/sw/bin/ls";
-        ocd = "builtin cd";
-
-        # Common typos
-        clera = "clear";
-        celar = "clear";
-        claer = "clear";
-        sl = "ls";
-      };
+          # Common typos
+          clera = "clear";
+          celar = "clear";
+          claer = "clear";
+          sl = "ls";
+        }
+        // lib.optionalAttrs desktop {
+          start-hyprland = "${config.home.profileDirectory}/bin/start-hyprland";
+        }
+        // lib.optionalAttrs coding {
+          g = "lazygit";
+          notes = "nvim ~/Notes/index.md --cmd 'cd ~/Notes' -c ':lua Snacks.picker.smart()'";
+        };
 
       initContent = lib.mkMerge [
         (lib.mkOrder 500 (lib.optionalString (config.home.sessionPath != []) ''
           # Terminals can inherit PATH from a session started before a system switch.
+          typeset -U path PATH
           export PATH="${lib.concatStringsSep ":" config.home.sessionPath}''${PATH:+:$PATH}"
         ''))
         (lib.mkOrder 550 ''
@@ -214,9 +220,7 @@
           }
 
           # Suffix Aliases
-          alias -s {nix,md,txt,yml,yaml,go}=nvim
-          alias -s {json,jsonl}=nvim
-          alias -s {csv,tsv,parquet,pqt,arrow,db,sqlite,xls,xlsx,xlsm,xlsb,fwf}=nvim
+          alias -s {nix,md,txt,yml,yaml,go,json,jsonl,csv,tsv}=nvim
           alias -s {png,jpg,jpeg,gif,pdf}=xdg-open
 
           # Global Aliases

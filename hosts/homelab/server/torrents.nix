@@ -1,5 +1,5 @@
-_: {
-  flake.nixosModules.torrents = {
+{
+  flake.nixosModules.homelab-torrents = {
     config,
     lib,
     pkgs,

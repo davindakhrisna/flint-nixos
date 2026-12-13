@@ -20,6 +20,13 @@ else
 		rm -f "$TEMP_FILE"
 		exit 0
 	fi
+	# Wait deterministically for Hyprland to unmap slurp's selection layer
+	for _ in $(seq 1 50); do
+		if ! hyprctl layers -j 2>/dev/null | grep -q '"namespace": *"selection"'; then
+			break
+		fi
+		sleep 0.01
+	done
 	grim -g "$GEOM" "$TEMP_FILE" || {
 		rm -f "$TEMP_FILE"
 		exit 1

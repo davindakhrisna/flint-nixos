@@ -1,5 +1,5 @@
-_: {
-  flake.nixosModules.server-tmpfiles = {config, ...}: {
+{
+  flake.nixosModules.homelab-tmpfiles = {
     systemd = {
       tmpfiles.rules = [
         # NAS
@@ -17,24 +17,16 @@ _: {
         "f /run/homelab/glance.env 0644 root root - HOMELAB_HOST=homelab.auxois-searobin.ts.net"
       ];
 
-      services = {
-        systemd-tmpfiles-clean = {
-          unitConfig = {
-            StartLimitIntervalSec = 300;
-            StartLimitBurst = 3;
-          };
-          serviceConfig = {
-            Restart = "on-failure";
-            RestartSec = "30s";
-          };
+      services.systemd-tmpfiles-clean = {
+        unitConfig = {
+          StartLimitIntervalSec = 300;
+          StartLimitBurst = 3;
         };
-        vaultwarden.serviceConfig.EnvironmentFile = [
-          "-/run/homelab/vaultwarden.env"
-          config.sops.secrets.vaultwarden_env.path
-        ];
+        serviceConfig = {
+          Restart = "on-failure";
+          RestartSec = "30s";
+        };
       };
     };
-
-    services.glance.environmentFile = "/run/homelab/glance.env";
   };
 }

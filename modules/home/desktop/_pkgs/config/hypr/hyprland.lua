@@ -30,4 +30,5 @@ require("modules.rules")
 -- 9. Keybindings
 require("modules.keybinds")
 
+pcall(require, "modules.extra")
 pcall(require, "modules.lid")

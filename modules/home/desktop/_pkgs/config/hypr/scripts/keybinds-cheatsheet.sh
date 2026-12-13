@@ -14,8 +14,8 @@ fi
 LUA_BIN=""
 if command -v lua >/dev/null 2>&1; then
 	LUA_BIN="$(command -v lua)"
-elif [ -x "/etc/profiles/per-user/${USER:-kryisnn}/bin/lua" ]; then
-	LUA_BIN="/etc/profiles/per-user/${USER:-kryisnn}/bin/lua"
+elif [ -x "/etc/profiles/per-user/${USER:-$(id -un)}/bin/lua" ]; then
+	LUA_BIN="/etc/profiles/per-user/${USER:-$(id -un)}/bin/lua"
 elif [ -x "/run/current-system/sw/bin/lua" ]; then
 	LUA_BIN="/run/current-system/sw/bin/lua"
 else

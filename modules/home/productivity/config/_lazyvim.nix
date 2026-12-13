@@ -5,6 +5,7 @@
   ...
 }: let
   enabled = osConfig.var.features.coding or false;
+  lspPackages = import ../_lsp.nix pkgs;
 in {
   config = lib.mkIf enabled {
     home.sessionVariables = {
@@ -21,38 +22,28 @@ in {
       withPython3 = true;
       withRuby = false;
 
-      extraPackages = with pkgs; [
-        # Core LazyVim tools
-        git
-        glib # gio: system Trash and safe restore for the file explorer
-        gcc
-        gnumake
-        ripgrep
-        fd
-        unzip
-        curl
-        wl-clipboard
-        xclip
-        tree-sitter
+      extraPackages =
+        lspPackages
+        ++ (with pkgs; [
+          # Core LazyVim tools
+          git
+          glib # gio: system Trash and safe restore for the file explorer
+          gcc
+          gnumake
+          ripgrep
+          fd
+          unzip
+          curl
+          wl-clipboard
+          tree-sitter
 
-        # Language Servers
-        nil # Nix LSP
-        lua-language-server
-        clang-tools # clangd, clang-format
-        bash-language-server
-        gopls
-        pyright
-        rust-analyzer
-        taplo
-        yaml-language-server
-        vscode-langservers-extracted # html, css, json
-        typescript-language-server
-
-        # Formatters & Linters
-        alejandra # Nix formatter
-        stylua # Lua formatter
-        prettier
-      ];
+          # Formatters & Linters (aligned with TIGHTSPEC / hooks.ts)
+          alejandra
+          biome
+          ruff
+          shfmt
+          stylua
+        ]);
     };
 
     xdg = {

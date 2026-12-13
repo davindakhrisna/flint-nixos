@@ -5,7 +5,7 @@
 
 # Wallpaper source directories
 WALLPAPER_DIRS=(
-	"${FLINT_DIR:-$HOME/.config/flint}/modules/home/desktop/_pkgs/config/awww/wallpapers"
+	"${XDG_DATA_HOME:-$HOME/.local/share}/flint/wallpapers"
 	"$HOME/Pictures/Wallpaper"
 )
 
@@ -92,9 +92,9 @@ for dir in "${WALLPAPER_DIRS[@]}"; do
 
 		# Pass thumbnail as icon, full path in info, filename in meta
 		printf '%s\0icon\x1f%s\x1finfo\x1f%s\x1fmeta\x1f%s\n' "$display_name" "$thumb" "$img" "$filename"
-	done < <(find "$dir" -maxdepth 2 -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.webp" -o -iname "*.gif" \) -print0 2>/dev/null | sort -z)
+	done < <(find "$dir" -maxdepth 2 \( -type f -o -type l \) \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.webp" -o -iname "*.gif" \) -print0 2>/dev/null | sort -z)
 done
 
 if [ "$FOUND" -eq 0 ]; then
-	echo -en "No wallpapers found in ${FLINT_DIR:-$HOME/.config/flint}/modules/home/desktop/_pkgs/config/awww/wallpapers\0icon\x1fdialog-information\x1fnonselectable\x1ftrue\n"
+	echo -en "No wallpapers found in ${XDG_DATA_HOME:-$HOME/.local/share}/flint/wallpapers\0icon\x1fdialog-information\x1fnonselectable\x1ftrue\n"
 fi

@@ -1,11 +1,12 @@
-_: {
-  flake.nixosModules.glance = {
+{
+  flake.nixosModules.homelab-glance = {
     config,
     lib,
     ...
   }:
     lib.mkIf config.services.glance.enable {
       services.glance = {
+        environmentFile = "/run/homelab/glance.env";
         settings = {
           server = {
             port = 8080;
@@ -115,13 +116,6 @@ _: {
                           url = "https://\${HOMELAB_HOST}:8444";
                           check-url = "http://127.0.0.1:8222";
                           icon = "sh:vaultwarden";
-                          same-tab = true;
-                        })
-                        (lib.optional config.services.dsh-web.enable {
-                          title = "DeepSeek Harness";
-                          url = "https://\${HOMELAB_HOST}:8449";
-                          check-url = "http://127.0.0.1:3080";
-                          icon = "si:deepseek";
                           same-tab = true;
                         })
                         (lib.optional config.services.audiobookshelf.enable {

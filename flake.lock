@@ -78,27 +78,6 @@
         "type": "github"
       }
     },
-    "gazelle": {
-      "inputs": {
-        "flake-utils": "flake-utils",
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1775935854,
-        "narHash": "sha256-7ZaeIW6zgkRNHBggA7SxfmY+t4lGIBErSim2JHmUjvQ=",
-        "owner": "Zeus-Deus",
-        "repo": "gazelle-tui",
-        "rev": "5ad4c67bda67c898c1a144838affa4c760e5db7c",
-        "type": "github"
-      },
-      "original": {
-        "owner": "Zeus-Deus",
-        "repo": "gazelle-tui",
-        "type": "github"
-      }
-    },
     "helium": {
       "inputs": {
         "nixpkgs": [
@@ -154,6 +133,27 @@
         "type": "github"
       }
     },
+    "netpala": {
+      "inputs": {
+        "flake-utils": "flake-utils",
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1786636100,
+        "narHash": "sha256-8VetgeiX4jAMRhOxLcIIevGKDhDcmPp3xhQARBRgZv8=",
+        "owner": "joel-sgc",
+        "repo": "netpala",
+        "rev": "8e059c65c7e34bd680bbba0b0969cdfc26f66e8c",
+        "type": "github"
+      },
+      "original": {
+        "owner": "joel-sgc",
+        "repo": "netpala",
+        "type": "github"
+      }
+    },
     "nix-flatpak": {
       "locked": {
         "lastModified": 1783368811,
@@ -190,10 +190,10 @@
         "areofyl-fetch": "areofyl-fetch",
         "disko": "disko",
         "flake-parts": "flake-parts",
-        "gazelle": "gazelle",
         "helium": "helium",
         "home-manager": "home-manager",
         "import-tree": "import-tree",
+        "netpala": "netpala",
         "nix-flatpak": "nix-flatpak",
         "nixpkgs": "nixpkgs",
         "sops-nix": "sops-nix"

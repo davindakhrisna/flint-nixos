@@ -1,11 +1,9 @@
 {self, ...}: {
-  flake.homeModules = {
-    shell = {...}: {
-      imports = with self.homeModules; [
-        utils-zsh
-        utils-starship
-        utils-cli
-      ];
-    };
+  flake.homeModules.shell = {...}: {
+    imports = with self.homeModules; [
+      shell-zsh
+      shell-starship
+      shell-cli
+    ];
   };
 }

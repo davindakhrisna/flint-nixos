@@ -47,6 +47,7 @@ tooltip label {
 #custom-power {
     padding: 2px 0;
     margin: 1px 3px;
+    min-width: 38px;
     border-radius: 0;
     background: transparent;
     transition: background-color 0.15s ease, color 0.15s ease;
@@ -61,7 +62,8 @@ tooltip label {
 #pulseaudio,
 #cpu,
 #custom-focusmode {
-    margin: 4px 10px;
+    margin: 4px 8px;
+    min-width: 28px;
     border-radius: 0;
     background: transparent;
     transition: background-color 0.15s ease, color 0.15s ease;
@@ -143,7 +145,7 @@ tooltip label {
 #custom-launcher {
     font-size: 20px;
     color: @base07;
-    padding: 6px;
+    padding: 6px 0;
     margin-bottom: 0;
     border-bottom: 1px solid @border_color;
 }
@@ -159,6 +161,7 @@ tooltip label {
 #custom-spacer {
     font-size: 6px;
     padding: 0;
+    min-width: 44px;
     background: transparent;
 }
 
@@ -169,7 +172,8 @@ tooltip label {
 
 #mpris,
 #clock {
-    margin: 12px;
+    margin: 12px 8px;
+    min-width: 28px;
     border: solid 0.5px @base07;
 }
 
@@ -228,7 +232,8 @@ tooltip label {
 }
 
 #tray {
-    margin: 4px 10px;
+    margin: 4px 8px;
+    min-width: 28px;
     padding: 4px 0;
 }
 
@@ -257,7 +262,7 @@ tooltip label {
 #custom-power {
     font-size: 18px;
     color: @base06;
-    padding: 8px;
+    padding: 8px 0;
     margin-top: 12px;
     border-top: 1px solid @border_color;
 }
