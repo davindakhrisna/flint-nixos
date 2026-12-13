@@ -9,7 +9,7 @@
 
     imperativeSkills = [
       "anthropics/skills@frontend-design"
-      "mattpocock/skills@grill-with-docs"
+      "mattpocock/skills@grill-me"
       "mattpocock/skills@to-tickets"
       "DietrichGebert/ponytail@ponytail"
       "cloudflare/security-audit-skill@security-audit"
@@ -32,7 +32,6 @@
       "pi-token-speed"
       "pi-notify"
       "@heyhuynhgiabuu/pi-pretty"
-      "pi-plans"
       "pi-subagents"
     ];
 
@@ -103,6 +102,11 @@
           echo "Warning: Pi installation failed or was skipped" >&2
         fi
 
+        # T3 Code
+        if ! curl -fsSL https://t3.codes/install.sh | sh; then
+          echo "Warning: T3 Code installation failed or was skipped" >&2
+        fi
+
         # Clean legacy /nix/store symlinks before imperative skill installation
         for skill_dir in \
           "$HOME/.agents/skills" \
@@ -130,6 +134,12 @@
         sessionPath = [
           "$HOME/.local/bin"
         ];
+        file.".pi/agent/pi-pretty.json" = {
+          force = true;
+          text = builtins.toJSON {
+            disableTools = ["read" "grep"];
+          };
+        };
         packages = [
           updateAiTools
           pkgs.nodejs
