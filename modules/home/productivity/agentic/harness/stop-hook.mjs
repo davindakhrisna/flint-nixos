@@ -216,6 +216,30 @@ export function buildAgyPrintArgs({
 	return args;
 }
 
+export function buildOpencodeRunArgs({
+	prompt,
+	model = "",
+	provider = "",
+	auto = false,
+	archived = true,
+	standalone = true,
+}) {
+	const args = ["run"];
+	if (standalone) args.push("--standalone");
+	if (archived) args.push("--archived");
+	if (auto) args.push("--auto");
+	const cleanModel = model && model !== "auto" ? model : "";
+	if (cleanModel) {
+		const fullModel =
+			provider && !cleanModel.includes("/")
+				? `${provider}/${cleanModel}`
+				: cleanModel;
+		args.push("--model", fullModel);
+	}
+	args.push(prompt);
+	return args;
+}
+
 export function invokeFreshContextPrompt({
 	harness,
 	cwd,
@@ -227,22 +251,16 @@ export function invokeFreshContextPrompt({
 }) {
 	const internalEnv = { FLINT_HARNESS_INTERNAL: "1" };
 
-	if (harness === "pi") {
-		const args = [
-			"--print",
-			"--no-session",
-			"--no-tools",
-			"--no-mcp",
-			"--thinking",
-			effort,
-		];
-		const cleanModel = model && model !== "auto" ? model : "";
-		if (cleanModel) {
-			if (provider) args.push("--provider", provider);
-			args.push("--model", cleanModel);
-		}
-		args.push("--", prompt);
-		return execQuick("pi", args, cwd, timeoutMs, internalEnv);
+	if (harness === "opencode") {
+		const args = buildOpencodeRunArgs({
+			prompt,
+			model,
+			provider,
+			auto: false,
+			archived: true,
+			standalone: true,
+		});
+		return execQuick("opencode", args, cwd, timeoutMs, internalEnv);
 	}
 
 	const args = buildAgyPrintArgs({
@@ -319,7 +337,7 @@ export function evaluateStopHook(input, opts = {}) {
 
 	const config = opts.config ?? loadConfig();
 	const cwd = input.cwd ?? process.cwd();
-	const harness = input.harness ?? (process.env.PI_SESSION_ID ? "pi" : "agy");
+	const harness = input.harness ?? (process.env.OPENCODE ? "opencode" : "agy");
 	const sessionId = resolveSessionId(
 		input.conversationId ?? input.sessionId,
 		cwd,
@@ -364,7 +382,7 @@ export function evaluateStopHook(input, opts = {}) {
 		}
 		session.loopPrompted = true;
 		if (!opts.dryRun) saveSession(session);
-		const askTool = harness === "pi" ? "ask_user" : "ask_question";
+		const askTool = harness === "opencode" ? "question" : "ask_question";
 		return {
 			decision: "continue",
 			needsLoopChoice: true,
@@ -438,7 +456,7 @@ export function evaluateStopHook(input, opts = {}) {
 		);
 	}
 
-	const askTool = harness === "pi" ? "ask_user" : "ask_question";
+	const askTool = harness === "opencode" ? "question" : "ask_question";
 	const recommendations = [];
 	if (!hasTests) {
 		recommendations.push(

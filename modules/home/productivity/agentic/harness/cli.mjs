@@ -78,7 +78,7 @@ const FLINT_GUIDE = [
 	"Flint Harness — Human Intervention & Workflow Guide",
 	"",
 	"1. First-time setup after `nh os switch`:",
-	"   Run `update-ai-tools && update-harness-tools` once manually if you don't want to wait for the daily timer (installs rtk, tokensave, pi, skills, extensions).",
+	"   Run `update-ai-tools && update-harness-tools` once manually if you don't want to wait for the daily timer (installs rtk, tokensave, opencode, skills).",
 	"",
 	"2. 1-click Yes/No confirmation prompts:",
 	"   - Spawning subagents or creating new `.md` files (force_ask).",
@@ -93,7 +93,7 @@ const FLINT_GUIDE = [
 	"   - `/harness-feedback` (or `--analyze`) — review recorded failure traces and proposed guardrails.",
 	"",
 	"5. Per-ecosystem config:",
-	"   - Add MCP servers: `~/.config/flint-harness/mcp-servers.json` (shared by AGY & Pi).",
+	"   - Add MCP servers: `~/.config/flint-harness/mcp-servers.json` (shared by AGY & OpenCode).",
 	"   - Optional project smoke checks: `.flint-verify.json` at repo root.",
 	"   - Commands: `/flint`, `/verify-loop`, `/speculate`, `/blast-radius`, `/harness-eval`, `/harness-feedback`.",
 ].join("\n");
@@ -172,7 +172,7 @@ async function handleSpeculateCommand(args) {
 	const prompt = promptParts.join(" ").trim();
 	if (!prompt) {
 		console.error(
-			'Usage: flint-harness speculate [-n 2..4] [--harness agy|pi] [--model <m>] "<prompt>"',
+			'Usage: flint-harness speculate [-n 2..4] [--harness agy|opencode] [--model <m>] "<prompt>"',
 		);
 		process.exit(2);
 	}
@@ -264,21 +264,21 @@ async function main() {
 		return;
 	}
 
-	if (cmd === "pi-pre") {
+	if (cmd === "opencode-pre") {
 		const payload = readJsonStdin();
-		writeJson(evaluatePreHook(payload, { harness: "pi" }));
+		writeJson(evaluatePreHook(payload, { harness: "opencode" }));
 		return;
 	}
 
-	if (cmd === "pi-post") {
+	if (cmd === "opencode-post") {
 		const payload = readJsonStdin();
 		writeJson(await evaluatePostHook(payload));
 		return;
 	}
 
-	if (cmd === "pi-stop") {
+	if (cmd === "opencode-stop") {
 		const payload = readJsonStdin();
-		writeJson(evaluateStopHook({ ...payload, harness: "pi" }));
+		writeJson(evaluateStopHook({ ...payload, harness: "opencode" }));
 		return;
 	}
 
@@ -359,7 +359,7 @@ async function main() {
 	}
 
 	console.error(
-		"Usage: flint-harness <run|loop|guide|blast-radius|tool|speculate|eval|feedback|shape|agy-pre|agy-post|agy-stop|pi-pre|pi-post|pi-stop>",
+		"Usage: flint-harness <run|loop|guide|blast-radius|tool|speculate|eval|feedback|shape|agy-pre|agy-post|agy-stop|opencode-pre|opencode-post|opencode-stop>",
 	);
 	process.exit(2);
 }

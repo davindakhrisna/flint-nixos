@@ -19,6 +19,7 @@ const execFileAsync = promisify(execFile);
 const WRITE_TOOLS = new Set([
 	"write",
 	"edit",
+	"patch",
 	"write_file",
 	"edit_file",
 	"hashline_edit",
@@ -56,13 +57,29 @@ function extractPath(args) {
 	);
 }
 
+function extractPaths(args) {
+	const direct = extractPath(args);
+	if (direct) return [direct];
+	if (typeof args.patchText !== "string" || !args.patchText) return [];
+	const paths = [];
+	for (const match of args.patchText.matchAll(
+		/^\*\*\* (?:Add|Update) File:\s*(.+)$/gm,
+	)) {
+		const p = match[1]?.trim();
+		if (p) paths.push(p);
+	}
+	return paths;
+}
+
 function extractWrittenText(args) {
 	const parts = [];
 	for (const key of [
 		"content",
 		"Content",
 		"newText",
+		"newString",
 		"new_string",
+		"patchText",
 		"Replacement",
 		"ReplacementContent",
 	]) {
@@ -72,7 +89,7 @@ function extractWrittenText(args) {
 	if (Array.isArray(edits)) {
 		for (const e of edits) {
 			if (!e || typeof e !== "object") continue;
-			for (const k of ["newText", "Replacement", "new_string"]) {
+			for (const k of ["newText", "newString", "Replacement", "new_string"]) {
 				if (typeof e[k] === "string") parts.push(e[k]);
 			}
 		}
@@ -230,8 +247,13 @@ export async function evaluatePostHook(input, opts = {}) {
 	);
 	const session = opts.session ?? loadSession(sessionId);
 
-	// Track repeated command/tool errors for doom-loop detection
-	if (input.error) {
+	// Track repeated command/tool errors for doom-loop detection (ignore user-cancelled prompts)
+	if (
+		input.error &&
+		toolName !== "question" &&
+		toolName !== "ask_question" &&
+		toolName !== "ask_user"
+	) {
 		const sig = normalizeErrorSignature(`${toolName}:${input.error}`);
 		session.errorCounts[sig] = (session.errorCounts[sig] ?? 0) + 1;
 		const count = session.errorCounts[sig];
@@ -263,89 +285,112 @@ export async function evaluatePostHook(input, opts = {}) {
 		return { ok: true, notes: [] };
 	}
 
-	const rawPath = extractPath(args);
-	if (!rawPath) return { ok: true, notes: [] };
-	const abs = path.resolve(cwd, rawPath);
-	if (!isRegularFile(abs)) return { ok: true, notes: [] };
+	const targets = extractPaths(args);
+	if (targets.length === 0) return { ok: true, notes: [] };
 
-	// Track edited files & content hash oscillation (A -> B -> A)
-	if (!session.editedFiles.includes(abs)) {
-		session.editedFiles.push(abs);
+	const writtenText = extractWrittenText(args);
+	const allFailures = [];
+	const notes = [];
+	let anyOscillating = false;
+	let doomResetCountExceeded = false;
+	let firstAbs = "";
+
+	for (const rawPath of targets) {
+		const abs = path.resolve(cwd, rawPath);
+		if (!isRegularFile(abs)) continue;
+		if (!firstAbs) firstAbs = abs;
+
+		// Track edited files & content hash oscillation (A -> B -> A)
+		if (!session.editedFiles.includes(abs)) {
+			session.editedFiles.push(abs);
+		}
+		const contentHash = crypto
+			.createHash("sha256")
+			.update(fs.readFileSync(abs))
+			.digest("hex")
+			.slice(0, 12);
+		const hist = session.fileHistory[abs] ?? {
+			hashes: [],
+			consecutiveFails: 0,
+			oscillating: false,
+		};
+		if (
+			hist.hashes.length >= 2 &&
+			hist.hashes[hist.hashes.length - 2] === contentHash &&
+			hist.hashes[hist.hashes.length - 1] !== contentHash
+		) {
+			hist.oscillating = true;
+		}
+		hist.hashes = [...hist.hashes.slice(-5), contentHash];
+		session.fileHistory[abs] = hist;
+		if (hist.oscillating) anyOscillating = true;
+
+		const failures = opts.skipVerify ? [] : await verifySingleFile(abs, cwd);
+		if (failures.length > 0) {
+			hist.consecutiveFails += 1;
+			if (
+				hist.oscillating ||
+				hist.consecutiveFails >= config.doomLoopEditThreshold
+			) {
+				doomResetCountExceeded = true;
+			}
+			allFailures.push(
+				`[${path.relative(cwd, abs)}]\n${failures.join("\n\n")}`,
+			);
+			if (!opts.dryRun) {
+				logTrace({
+					phase: "post-edit",
+					sessionId,
+					file: path.relative(cwd, abs),
+					ok: false,
+					consecutiveFails: hist.consecutiveFails,
+				});
+			}
+		} else {
+			hist.consecutiveFails = 0;
+			if (!opts.dryRun) {
+				logTrace({
+					phase: "post-edit",
+					sessionId,
+					file: path.relative(cwd, abs),
+					ok: true,
+					oscillating: hist.oscillating,
+				});
+			}
+			const blast = formatBlastRadiusHint(
+				cwd,
+				abs,
+				config.blastRadiusThreshold,
+			);
+			if (blast) notes.push(blast);
+		}
 	}
-	const contentHash = crypto
-		.createHash("sha256")
-		.update(fs.readFileSync(abs))
-		.digest("hex")
-		.slice(0, 12);
-	const hist = session.fileHistory[abs] ?? {
-		hashes: [],
-		consecutiveFails: 0,
-		oscillating: false,
-	};
-	if (
-		hist.hashes.length >= 2 &&
-		hist.hashes[hist.hashes.length - 2] === contentHash &&
-		hist.hashes[hist.hashes.length - 1] !== contentHash
-	) {
-		hist.oscillating = true;
-	}
-	hist.hashes = [...hist.hashes.slice(-5), contentHash];
-	session.fileHistory[abs] = hist;
 
-	const failures = opts.skipVerify ? [] : await verifySingleFile(abs, cwd);
+	if (!firstAbs) return { ok: true, notes: [] };
+	if (!opts.dryRun) saveSession(session);
 
-	if (failures.length > 0) {
-		hist.consecutiveFails += 1;
-		const shaped = shapeOutput(failures.join("\n\n"), {
+	if (allFailures.length > 0) {
+		const shaped = shapeOutput(allFailures.join("\n\n"), {
 			cwd,
 			maxLines: config.outputMaxLines,
 			maxChars: config.outputMaxChars,
 		});
-		if (!opts.dryRun) {
-			saveSession(session);
-			logTrace({
-				phase: "post-edit",
-				sessionId,
-				file: path.relative(cwd, abs),
-				ok: false,
-				consecutiveFails: hist.consecutiveFails,
-			});
-		}
-		const doomNote =
-			hist.oscillating || hist.consecutiveFails >= config.doomLoopEditThreshold
-				? "\n\nDOOM-LOOP WARNING: Repeated failures or A->B->A oscillation detected on this file. Reset strategy before editing again."
-				: "";
+		const doomNote = doomResetCountExceeded
+			? "\n\nDOOM-LOOP WARNING: Repeated failures or A->B->A oscillation detected on this file. Reset strategy before editing again."
+			: "";
 		return {
 			ok: false,
-			message: `PostHook VERIFICATION FAILED in ${path.relative(cwd, abs)}:\n${shaped.text}${doomNote}`,
+			message: `PostHook VERIFICATION FAILED:\n${shaped.text}${doomNote}`,
 		};
 	}
 
-	hist.consecutiveFails = 0;
-	if (!opts.dryRun) {
-		saveSession(session);
-		logTrace({
-			phase: "post-edit",
-			sessionId,
-			file: path.relative(cwd, abs),
-			ok: true,
-			oscillating: hist.oscillating,
-		});
-	}
-
-	const notes = [];
-	if (hist.oscillating) {
+	if (anyOscillating) {
 		notes.push(
 			"DOOM-LOOP WARNING: A->B->A edit oscillation detected on this file. Next edit will require a strategy reset.",
 		);
 	}
-	const disciplineWarnings = detectDisciplineWarnings(
-		extractWrittenText(args),
-		abs,
-	);
+	const disciplineWarnings = detectDisciplineWarnings(writtenText, firstAbs);
 	notes.push(...disciplineWarnings);
-	const blast = formatBlastRadiusHint(cwd, abs, config.blastRadiusThreshold);
-	if (blast) notes.push(blast);
 
 	return { ok: true, notes };
 }

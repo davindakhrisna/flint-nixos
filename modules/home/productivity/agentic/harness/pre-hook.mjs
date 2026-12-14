@@ -38,23 +38,31 @@ const READ_TOOLS = new Set(["read", "read_file", "view_file", "View", "Read"]);
 const WRITE_TOOLS = new Set([
 	"write",
 	"edit",
+	"patch",
 	"write_file",
 	"edit_file",
 	"hashline_edit",
 	"replace_file_content",
 	"multi_replace_file_content",
 ]);
-const BASH_TOOLS = new Set(["bash", "run_command"]);
+const BASH_TOOLS = new Set(["bash", "run_command", "shell"]);
 const SUBAGENT_TOOLS = new Set([
 	"invoke_subagent",
 	"define_subagent",
 	"subagent",
+	"task",
 	"run_workflow",
 	"swarm",
 ]);
 const ALLOWED_CODEMODE_SERVERS = new Set([
 	"flint-codemode",
 	"flint-harness_flint-codemode",
+]);
+const ALLOWED_CODEMODE_TOOLS = new Set([
+	"mcp_discover",
+	"mcp_exec",
+	"flint-codemode_mcp_discover",
+	"flint-codemode_mcp_exec",
 ]);
 
 let cachedHasRtk = null;
@@ -101,6 +109,18 @@ export function countFileLines(filePath) {
 	}
 }
 
+function extractPatchPaths(args) {
+	if (typeof args.patchText !== "string" || !args.patchText) return [];
+	const paths = [];
+	for (const match of args.patchText.matchAll(
+		/^\*\*\* (?:Add|Update|Delete) File:\s*(.+)$/gm,
+	)) {
+		const p = match[1]?.trim();
+		if (p) paths.push(p);
+	}
+	return paths;
+}
+
 function extractPath(args) {
 	return String(
 		args.path ??
@@ -123,7 +143,9 @@ function extractWrittenText(args) {
 		"content",
 		"Content",
 		"newText",
+		"newString",
 		"new_string",
+		"patchText",
 		"Replacement",
 		"ReplacementContent",
 	]) {
@@ -133,7 +155,7 @@ function extractWrittenText(args) {
 	if (Array.isArray(edits)) {
 		for (const e of edits) {
 			if (!e || typeof e !== "object") continue;
-			for (const k of ["newText", "Replacement", "new_string"]) {
+			for (const k of ["newText", "newString", "Replacement", "new_string"]) {
 				if (typeof e[k] === "string") parts.push(e[k]);
 			}
 		}
@@ -279,9 +301,16 @@ export function evaluatePreHook(input, opts = {}) {
 			return { decision: "deny", reason };
 		}
 	} else if (
+		typeof input.externalMcpServer === "string" &&
+		input.externalMcpServer &&
+		!ALLOWED_CODEMODE_SERVERS.has(input.externalMcpServer)
+	) {
+		const reason = `PreHook blocked direct MCP call to "${input.externalMcpServer}". Move external MCP servers to ~/.config/flint-harness/mcp-servers.json and call through "flint-codemode" (mcp_discover / mcp_exec).`;
+		record("deny", "mcp-codemode-only", reason);
+		return { decision: "deny", reason };
+	} else if (
 		toolName.startsWith("mcp_") &&
-		toolName !== "mcp_discover" &&
-		toolName !== "mcp_exec"
+		!ALLOWED_CODEMODE_TOOLS.has(toolName)
 	) {
 		const reason = `PreHook blocked direct MCP tool "${toolName}". Route through flint-codemode (mcp_discover / mcp_exec).`;
 		record("deny", "mcp-codemode-only", reason);
@@ -359,13 +388,15 @@ export function evaluatePreHook(input, opts = {}) {
 	// 5. Write / Edit guards: protected linter configs, zero-suppression, no unasked .md, doom-loop check
 	if (WRITE_TOOLS.has(toolName)) {
 		const rawPath = extractPath(args);
-		const abs = rawPath ? path.resolve(cwd, rawPath) : "";
-		const base = path.basename(rawPath);
+		const targetPaths = rawPath ? [rawPath] : extractPatchPaths(args);
 
-		if (PROTECTED_PATTERNS.some((re) => re.test(base))) {
-			const reason = `PreHook blocked edit to protected config "${base}". Fix the underlying code instead of weakening linters.`;
-			record("deny", "protected-linter-config", reason);
-			return { decision: "deny", reason };
+		for (const p of targetPaths) {
+			const base = path.basename(p);
+			if (PROTECTED_PATTERNS.some((re) => re.test(base))) {
+				const reason = `PreHook blocked edit to protected config "${base}". Fix the underlying code instead of weakening linters.`;
+				record("deny", "protected-linter-config", reason);
+				return { decision: "deny", reason };
+			}
 		}
 
 		const written = extractWrittenText(args);
@@ -376,34 +407,37 @@ export function evaluatePreHook(input, opts = {}) {
 			return { decision: "deny", reason };
 		}
 
-		// Doom-loop breaker check before allowing another blind edit on a stuck file
-		const fileHist = session.fileHistory?.[abs];
-		if (
-			fileHist &&
-			(fileHist.oscillating ||
-				fileHist.consecutiveFails >= config.doomLoopEditThreshold)
-		) {
-			fileHist.consecutiveFails = 0;
-			fileHist.oscillating = false;
-			session.doomResetCount = (session.doomResetCount ?? 0) + 1;
-			if (!opts.dryRun) saveSession(session);
-			const reason = `DOOM-LOOP BREAKER triggered on ${rawPath} (repeated failures or A->B->A oscillation). STOP editing blindly: (1) re-diagnose root cause via TokenSave/LSP, (2) state a new strategy, or (3) ask the user via ask_question/ask_user (Yes/No) if they want to run \`flint-harness speculate -n 3\` parallel worktree search.`;
-			record("deny", "doom-loop-breaker", reason);
-			return { decision: "deny", reason };
-		}
+		for (const p of targetPaths) {
+			const abs = path.resolve(cwd, p);
+			// Doom-loop breaker check before allowing another blind edit on a stuck file
+			const fileHist = session.fileHistory?.[abs];
+			if (
+				fileHist &&
+				(fileHist.oscillating ||
+					fileHist.consecutiveFails >= config.doomLoopEditThreshold)
+			) {
+				fileHist.consecutiveFails = 0;
+				fileHist.oscillating = false;
+				session.doomResetCount = (session.doomResetCount ?? 0) + 1;
+				if (!opts.dryRun) saveSession(session);
+				const reason = `DOOM-LOOP BREAKER triggered on ${p} (repeated failures or A->B->A oscillation). STOP editing blindly: (1) re-diagnose root cause via TokenSave/LSP, (2) state a new strategy, or (3) ask the user via ask_question/question (Yes/No) if they want to run \`flint-harness speculate -n 3\` parallel worktree search.`;
+				record("deny", "doom-loop-breaker", reason);
+				return { decision: "deny", reason };
+			}
 
-		// Gate creating new markdown files outside artifact directories
-		const isArtifact =
-			abs.includes("/.gemini/antigravity-cli/brain/") ||
-			abs.includes("/.pi/agent/");
-		if (
-			rawPath.toLowerCase().endsWith(".md") &&
-			!isArtifact &&
-			!isRegularFile(abs)
-		) {
-			const reason = `PreHook: Creating new markdown file "${rawPath}" requires explicit user approval (rule: no markdown unless asked).`;
-			record("force_ask", "no-unasked-markdown", reason);
-			return { decision: "force_ask", reason };
+			// Gate creating new markdown files outside artifact directories
+			const isArtifact =
+				abs.includes("/.gemini/antigravity-cli/brain/") ||
+				abs.includes("/.config/opencode/");
+			if (
+				p.toLowerCase().endsWith(".md") &&
+				!isArtifact &&
+				!isRegularFile(abs)
+			) {
+				const reason = `PreHook: Creating new markdown file "${p}" requires explicit user approval (rule: no markdown unless asked).`;
+				record("force_ask", "no-unasked-markdown", reason);
+				return { decision: "force_ask", reason };
+			}
 		}
 	}
 

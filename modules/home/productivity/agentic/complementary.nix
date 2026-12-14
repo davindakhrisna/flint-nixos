@@ -42,7 +42,7 @@
         nodejs
       ];
       text = ''
-        export PATH="$HOME/.local/bin:$PATH"
+        export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$PATH"
         exec node "${harnessDir}/cli.mjs" "$@"
       '';
     };
@@ -55,10 +55,26 @@
         nodejs
       ];
       text = ''
-        export PATH="$HOME/.local/bin:$PATH"
+        export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$PATH"
         exec node "${harnessDir}/mcp-codemode-proxy.mjs" "$@"
       '';
     };
+
+    syncOpencodeHarnessPluginScript = ''
+      oc_plugin_dir="$HOME/.config/opencode/plugins/flint-harness"
+      mkdir -p "$oc_plugin_dir"
+      if [[ -L "$oc_plugin_dir/index.js" ]]; then
+        rm -f "$oc_plugin_dir/index.js"
+      fi
+      install -Dm644 "${harnessDir}/opencode-plugin.mjs" "$oc_plugin_dir/index.js"
+      cat > "$oc_plugin_dir/package.json" <<'EOF'
+      {
+        "name": "flint-harness",
+        "type": "module",
+        "main": "./index.js"
+      }
+      EOF
+    '';
 
     updateHarnessTools = pkgs.writeShellApplication {
       name = "update-harness-tools";
@@ -73,8 +89,8 @@
         util-linux
       ];
       text = ''
-        export PATH="$HOME/.local/bin:$PATH"
-        mkdir -p "$HOME/.local/bin" "$HOME/.cache" "$HOME/.pi/agent/extensions"
+        export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$PATH"
+        mkdir -p "$HOME/.local/bin" "$HOME/.cache" "$HOME/.config/opencode/plugins"
 
         exec 9>"$HOME/.cache/update-harness-tools.lock"
         flock -n 9 || exit 0
@@ -111,12 +127,8 @@
           echo "Warning: Could not resolve latest TokenSave release tag" >&2
         fi
 
-        # 3. Sync thin Pi harness bridge imperatively (keep ~/.pi/agent/extensions writable)
-        bridge_dest="$HOME/.pi/agent/extensions/flint-harness.ts"
-        if [[ -L "$bridge_dest" ]]; then
-          rm -f "$bridge_dest"
-        fi
-        install -Dm644 "${harnessDir}/pi-bridge.ts" "$bridge_dest"
+        # 3. Sync OpenCode V2 harness plugin imperatively (keep ~/.config/opencode writable)
+        ${syncOpencodeHarnessPluginScript}
 
         # 4. Link flint-harness plugin into T3 Code's isolated Antigravity ACP profile(s)
         ${syncT3AntigravityHarnessScript}
@@ -234,6 +246,61 @@
 
       Run `flint-harness guide` and `flint-harness loop --session "$ANTIGRAVITY_CONVERSATION_ID" status`, then present the workflow guide and current loop/lastStop status concisely.
     '';
+    opencodeCommand = desc: body: ''
+      ---
+      description: ${desc}
+      ---
+
+      ${body}
+    '';
+
+    opencodeVerifyLoopCmd =
+      opencodeCommand
+      "Toggle or inspect the Flint verification loop (on, off, ask, status)."
+      ''
+        Run `flint-harness loop` to inspect or change the verification loop setting for `$ARGUMENTS`:
+        - Global change or `status`: `flint-harness loop $ARGUMENTS`
+        - Per-session override: pass `--session <id>` when targeting a single session
+        Report the returned JSON concisely in one line.
+      '';
+
+    opencodeSpeculateCmd =
+      opencodeCommand
+      "Run Best-of-N parallel git worktree speculative execution."
+      ''
+        Parse optional `<N>` (2-4, default 2) and task from `$ARGUMENTS`, then execute:
+        `flint-harness speculate -n <N> --harness opencode "<task>"`
+
+        Report the scoreboard, winning branch, judge reason (if tied), and whether the winning patch was applied.
+      '';
+
+    opencodeBlastRadiusCmd =
+      opencodeCommand
+      "Inspect historical git co-change coupling and blast radius for a target file."
+      ''
+        Run `flint-harness blast-radius $ARGUMENTS` and summarize the coupled files and coupling percentages concisely.
+      '';
+
+    opencodeEvalCmd =
+      opencodeCommand
+      "Run the Flint harness trajectory evaluation suite (pass --llm for replay)."
+      ''
+        Run `flint-harness eval --harness opencode $ARGUMENTS` and report pass/fail results concisely.
+      '';
+
+    opencodeFeedbackCmd =
+      opencodeCommand
+      "Mine recorded harness failure traces and propose guardrail improvements."
+      ''
+        Run `flint-harness feedback --harness opencode $ARGUMENTS` and present the proposed guardrails without modifying files unless approved.
+      '';
+
+    opencodeFlintCmd =
+      opencodeCommand
+      "Show the Flint harness workflow guide and current verification configuration."
+      ''
+        Run `flint-harness guide` and `flint-harness loop status`, then summarize the workflow guide and verification defaults concisely.
+      '';
   in {
     config = lib.mkIf enabled {
       home = {
@@ -268,15 +335,20 @@
           ".gemini/config/plugins/flint-harness/skills/harness-feedback/SKILL.md".text = harnessFeedbackSkill;
           ".gemini/config/plugins/flint-harness/skills/flint/SKILL.md".text = flintSkill;
 
-          # Pi coding agent rules & codemode-only MCP proxy
-          ".pi/agent/AGENTS.md".text = combinedRules;
-          ".pi/agent/mcp.json".text = codemodeMcpJson;
+          # OpenCode V2 rules & native slash commands (MCP + config.json remain mutable in ~/.config/opencode/)
+          ".config/opencode/AGENTS.md".text = combinedRules;
+          ".config/opencode/commands/verify-loop.md".text = opencodeVerifyLoopCmd;
+          ".config/opencode/commands/speculate.md".text = opencodeSpeculateCmd;
+          ".config/opencode/commands/blast-radius.md".text = opencodeBlastRadiusCmd;
+          ".config/opencode/commands/harness-eval.md".text = opencodeEvalCmd;
+          ".config/opencode/commands/harness-feedback.md".text = opencodeFeedbackCmd;
+          ".config/opencode/commands/flint.md".text = opencodeFlintCmd;
         };
 
         activation = {
           seedFlintHarnessConfig = lib.hm.dag.entryAfter ["writeBoundary"] ''
             if [[ ! -v DRY_RUN ]]; then
-              mkdir -p "$HOME/.config/flint-harness"
+              mkdir -p "$HOME/.config/flint-harness" "$HOME/.config/opencode"
 
               if [[ ! -f "$HOME/.config/flint-harness/config.json" ]]; then
                 cat > "$HOME/.config/flint-harness/config.json" <<'EOF'
@@ -308,6 +380,25 @@
             EOF
               fi
 
+              oc_cfg="$HOME/.config/opencode/opencode.json"
+              if [[ -L "$oc_cfg" ]]; then
+                rm -f "$oc_cfg"
+              fi
+              if [[ ! -f "$oc_cfg" ]]; then
+                echo '{}' > "$oc_cfg"
+              fi
+              oc_tmp=$(mktemp "$HOME/.config/opencode/opencode.json.tmp.XXXXXX")
+              if ${pkgs.jq}/bin/jq \
+                --arg cmd ${lib.escapeShellArg (lib.getExe flintMcpCodemode)} \
+                '."$schema" = (."$schema" // "https://opencode.ai/config.json") | .mcp = (.mcp // {}) | .mcp.servers = (.mcp.servers // {}) | .mcp.servers["flint-codemode"] = {"type":"local","command":[$cmd],"codemode":false}' \
+                "$oc_cfg" > "$oc_tmp"; then
+                mv -f "$oc_tmp" "$oc_cfg"
+              else
+                rm -f "$oc_tmp"
+                echo "Warning: skipping $oc_cfg update (could not parse as JSON)" >&2
+              fi
+
+              ${syncOpencodeHarnessPluginScript}
               ${syncT3AntigravityHarnessScript}
             fi
           '';

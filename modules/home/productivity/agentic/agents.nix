@@ -18,44 +18,19 @@
       "vercel-labs/agent-skills@vercel-composition-patterns"
     ];
 
-    piNpmExtensions = [
-      "pi-web-search"
-      "pi-hashline-edit-pro"
-      "pi-lsp-adapter"
-      "pi-mcp-adapter"
-      "pi-opencode-go-cache"
-      "@capdiem/pi-ask-user"
-      "@capdiem/pi-todo"
-      "pi-btw"
-      "pi-schedule-prompt"
-      "@howaboua/pi-cache-hit-predictor"
-      "pi-token-speed"
-      "pi-notify"
-      "@heyhuynhgiabuu/pi-pretty"
-      "pi-subagents"
-    ];
-
     skillsInstallCommands =
       lib.concatMapStringsSep "\n" (
         spec: ''
-          npx -y skills add ${lib.escapeShellArg spec} -g -a antigravity pi -y || \
+          npx -y skills add ${lib.escapeShellArg spec} -g -a antigravity opencode -y || \
             echo "Warning: skill installation failed for ${spec}" >&2
         ''
       )
       imperativeSkills;
 
-    piExtensionCommands =
-      lib.concatMapStringsSep "\n" (
-        pkg: ''
-          pi install ${lib.escapeShellArg "npm:${pkg}"} || \
-            echo "Warning: Pi extension installation failed for ${pkg}" >&2
-        ''
-      )
-      piNpmExtensions;
-
     updateAiTools = pkgs.writeShellApplication {
       name = "update-ai-tools";
       runtimeInputs = with pkgs; [
+        bash
         coreutils
         curl
         git
@@ -68,8 +43,8 @@
         util-linux
       ];
       text = ''
-        export PATH="$HOME/.local/bin:$PATH"
-        mkdir -p "$HOME/.local/bin" "$HOME/.cache"
+        export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$PATH"
+        mkdir -p "$HOME/.local/bin" "$HOME/.opencode/bin" "$HOME/.cache"
 
         exec 9>"$HOME/.cache/update-ai-tools.lock"
         flock -n 9 || exit 0
@@ -87,19 +62,9 @@
           echo "Warning: Antigravity installation failed or was skipped" >&2
         fi
 
-        # Pi coding agent
-        if curl -fsSL https://pi.dev/install.sh | sh; then
-          if [[ ! -f "$HOME/.pi/agent/settings.json" ]]; then
-            mkdir -p "$HOME/.pi/agent"
-            cat > "$HOME/.pi/agent/settings.json" <<'EOF'
-        {
-          "defaultProvider": "opencode-go",
-          "defaultThinkingLevel": "medium"
-        }
-        EOF
-          fi
-        else
-          echo "Warning: Pi installation failed or was skipped" >&2
+        # OpenCode CLI
+        if ! curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path; then
+          echo "Warning: OpenCode installation failed or was skipped" >&2
         fi
 
         # T3 Code
@@ -111,7 +76,7 @@
         for skill_dir in \
           "$HOME/.agents/skills" \
           "$HOME/.gemini/antigravity-cli/skills" \
-          "$HOME/.pi/agent/skills"; do
+          "$HOME/.config/opencode/skills"; do
           if [[ -L "$skill_dir" ]] && [[ "$(readlink -f "$skill_dir" || true)" == /nix/store/* ]]; then
             rm -f "$skill_dir"
           fi
@@ -119,27 +84,15 @@
 
         # Imperative agent skills (managed via npx skills)
         ${skillsInstallCommands}
-
-        # Imperative Pi extensions (managed via pi install npm:<pkg>)
-        if command -v pi >/dev/null 2>&1; then
-          ${piExtensionCommands}
-        else
-          echo "Warning: pi binary not found; skipping Pi extension installation" >&2
-        fi
       '';
     };
   in {
     config = lib.mkIf enabled {
       home = {
         sessionPath = [
+          "$HOME/.opencode/bin"
           "$HOME/.local/bin"
         ];
-        file.".pi/agent/pi-pretty.json" = {
-          force = true;
-          text = builtins.toJSON {
-            disableTools = ["read" "grep"];
-          };
-        };
         packages = [
           updateAiTools
           pkgs.nodejs

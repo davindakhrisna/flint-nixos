@@ -7,6 +7,7 @@ import { evaluatePreHook, maybeRewriteWithRtk } from "./pre-hook.mjs";
 import { DEFAULT_CONFIG, PATHS } from "./state.mjs";
 import {
 	buildAgyPrintArgs,
+	buildOpencodeRunArgs,
 	detectProjectChecks,
 	evaluateStopHook,
 	invokeFreshContextPrompt,
@@ -442,6 +443,57 @@ export async function runTrajectoryEvals(opts = {}) {
 	check(
 		"stop: agy print args keep --effort for unsuffixed model",
 		plainArgs.includes("--print=hello") && plainArgs.includes("--effort"),
+	);
+
+	const ocArgs = buildOpencodeRunArgs({
+		prompt: "review patch",
+		provider: "anthropic",
+		model: "claude-sonnet-5-5",
+	});
+	check(
+		"stop: opencode run args format provider/model with standalone & archived",
+		ocArgs[0] === "run" &&
+			ocArgs.includes("--standalone") &&
+			ocArgs.includes("--archived") &&
+			ocArgs.includes("--model") &&
+			ocArgs.includes("anthropic/claude-sonnet-5-5") &&
+			ocArgs.at(-1) === "review patch",
+	);
+
+	const ocShell = evaluatePreHook(
+		{ toolName: "shell", args: { command: "git status" } },
+		{
+			config: cfg,
+			session: mkSession(),
+			dryRun: true,
+			rtkAvailable: true,
+			rtkRunner: (c) => (c === "git status" ? "rtk git status" : c),
+			ignoreInternalGuard: true,
+		},
+	);
+	check(
+		"pre: rewrites OpenCode shell tool via rtk rewrite without run wrapper",
+		ocShell.decision === "allow" &&
+			ocShell.overwrite?.command === "rtk git status",
+	);
+
+	const ocExternalMcp = evaluatePreHook(
+		{
+			toolName: "github_create_issue",
+			externalMcpServer: "github",
+			args: { title: "test" },
+		},
+		{
+			config: cfg,
+			session: mkSession(),
+			dryRun: true,
+			ignoreInternalGuard: true,
+		},
+	);
+	check(
+		"pre: blocks external OpenCode MCP tool bypassing flint-codemode",
+		ocExternalMcp.decision === "deny",
+		ocExternalMcp.decision,
 	);
 
 	const cleanSess = mkSession({

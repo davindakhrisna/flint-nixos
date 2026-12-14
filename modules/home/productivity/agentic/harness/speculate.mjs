@@ -6,6 +6,7 @@ import * as path from "node:path";
 import { promisify } from "node:util";
 import {
 	buildAgyPrintArgs,
+	buildOpencodeRunArgs,
 	detectProjectChecks,
 	invokeFreshContextPrompt,
 } from "./stop-hook.mjs";
@@ -34,15 +35,16 @@ function createBaseSnapshot(repoRoot) {
 
 function runAgentInWorktree({ harness, worktreeDir, prompt, model, provider }) {
 	const internalEnv = { ...process.env, FLINT_HARNESS_INTERNAL: "1" };
-	if (harness === "pi") {
-		const args = ["--print", "--no-session", "--thinking", "medium"];
-		const cleanModel = model && model !== "auto" ? model : "";
-		if (cleanModel) {
-			if (provider) args.push("--provider", provider);
-			args.push("--model", cleanModel);
-		}
-		args.push("--", prompt);
-		return execFileAsync("pi", args, {
+	if (harness === "opencode") {
+		const args = buildOpencodeRunArgs({
+			prompt,
+			model,
+			provider,
+			auto: true,
+			archived: true,
+			standalone: true,
+		});
+		return execFileAsync("opencode", args, {
 			cwd: worktreeDir,
 			env: internalEnv,
 			timeout: 300000,

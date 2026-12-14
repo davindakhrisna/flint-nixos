@@ -55,12 +55,13 @@ for p in sys.argv[1:]:
 '
 fi
 
-echo "==> Checking agentic harness (Biome + Trajectory Evals)"
+echo "==> Checking agentic harness (Biome + Trajectory Evals + Tests)"
 if command -v biome >/dev/null 2>&1; then
-	biome check modules/home/productivity/agentic/harness/
+	biome check modules/home/productivity/agentic/harness/ modules/home/productivity/agentic/tests/
 fi
 if command -v node >/dev/null 2>&1; then
 	node modules/home/productivity/agentic/harness/cli.mjs eval
+	node --test modules/home/productivity/agentic/tests/harness-runtime.test.mjs
 fi
 
 echo "==> Checking Lua and Waybar configuration syntax"
