@@ -12,10 +12,24 @@
       inputs.disko.nixosModules.disko
       self.nixosModules.system
 
-      ({pkgs, ...}: {
+      ({pkgs, ...}: let
+        enableUsbWakeup = pkgs.writeShellScript "enable-usb-wakeup" ''
+          if [ -w "$1" ]; then
+            echo enabled > "$1"
+          fi
+        '';
+      in {
         networking.hostName = "powerhouse";
         time.timeZone = "Asia/Jakarta";
         i18n.defaultLocale = "en_US.UTF-8";
+
+        boot.resumeDevice = "/dev/disk/by-partlabel/disk-main-swap";
+
+        services.udev.extraRules = ''
+          ACTION=="add|change", SUBSYSTEM=="serio", ATTR{description}=="i8042 KBD port", TEST=="power/wakeup", ATTR{power/wakeup}="enabled"
+          ACTION=="add|change", SUBSYSTEM=="usb", ATTR{bDeviceClass}=="09", TEST=="power/wakeup", ATTR{power/wakeup}="enabled"
+          ACTION=="add|bind", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", ATTR{bInterfaceClass}=="03", RUN+="${enableUsbWakeup} %S%p/../power/wakeup"
+        '';
 
         users.users.kryisnn = {
           isNormalUser = true;

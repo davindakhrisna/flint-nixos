@@ -1,0 +1,9 @@
+{
+	"runtimeChecks": [
+		{
+			"label": "sleep-config",
+			"cmd": "bash",
+			"args": ["scripts/test-sleep-config.sh"]
+		}
+	]
+}
