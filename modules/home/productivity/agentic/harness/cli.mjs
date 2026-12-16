@@ -93,7 +93,7 @@ const FLINT_GUIDE = [
 	"   - `/harness-feedback` (or `--analyze`) — review recorded failure traces and proposed guardrails.",
 	"",
 	"5. Per-ecosystem config:",
-	"   - Add MCP servers: `~/.config/flint-harness/mcp-servers.json` (shared by AGY & OpenCode).",
+	"   - Add MCP servers: `~/.config/flint-harness/mcp-servers.json` (shared by AGY & OpenCode), project `.mcp.json`/`.flint-harness/mcp-servers.json`, or `FLINT_HARNESS_MCP_SERVERS` (inline JSON or file path).",
 	"   - Optional project smoke checks: `.flint-verify.json` at repo root.",
 	"   - Commands: `/flint`, `/verify-loop`, `/speculate`, `/blast-radius`, `/harness-eval`, `/harness-feedback`.",
 ].join("\n");

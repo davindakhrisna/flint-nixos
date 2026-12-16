@@ -367,17 +367,20 @@
             EOF
               fi
 
-              if [[ ! -f "$HOME/.config/flint-harness/mcp-servers.json" ]]; then
-                cat > "$HOME/.config/flint-harness/mcp-servers.json" <<'EOF'
-            {
-              "mcpServers": {
-                "tokensave": {
-                  "command": "tokensave",
-                  "args": ["serve"]
-                }
-              }
-            }
-            EOF
+              mcp_cfg="$HOME/.config/flint-harness/mcp-servers.json"
+              if [[ ! -f "$mcp_cfg" ]]; then
+                echo '{}' > "$mcp_cfg"
+              fi
+              mcp_tmp=$(mktemp "$mcp_cfg.tmp.XXXXXX")
+              if ${pkgs.jq}/bin/jq '
+                .mcpServers = (.mcpServers // {})
+                | .mcpServers.tokensave = (.mcpServers.tokensave // {"command":"tokensave","args":["serve"]})
+                | .mcpServers.exa = (.mcpServers.exa // {"type":"http","url":"https://mcp.exa.ai/mcp"})
+              ' "$mcp_cfg" > "$mcp_tmp"; then
+                mv -f "$mcp_tmp" "$mcp_cfg"
+              else
+                rm -f "$mcp_tmp"
+                echo "Warning: skipping $mcp_cfg update (could not parse as JSON)" >&2
               fi
 
               oc_cfg="$HOME/.config/opencode/opencode.json"

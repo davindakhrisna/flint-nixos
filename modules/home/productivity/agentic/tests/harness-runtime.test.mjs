@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -11,9 +12,36 @@ const PROXY = path.resolve(
 	"modules/home/productivity/agentic/harness/mcp-codemode-proxy.mjs",
 );
 
+const FAKE_MCP_SOURCE = `
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+	buffer += chunk.toString("utf8");
+	while (buffer.includes("\\n")) {
+		const idx = buffer.indexOf("\\n");
+		const line = buffer.slice(0, idx).trim();
+		buffer = buffer.slice(idx + 1);
+		if (!line) continue;
+		const msg = JSON.parse(line);
+		const reply = (result) =>
+			process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\\n");
+		if (msg.method === "initialize") {
+			reply({ protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1.0.0" } });
+		} else if (msg.method === "tools/list") {
+			reply({ tools: [{ name: "echo", description: "Echo JSON", inputSchema: { type: "object", properties: { text: { type: "string" } } } }] });
+		} else if (msg.method === "tools/call") {
+			reply({ content: [{ type: "text", text: JSON.stringify(msg.params.arguments ?? {}) }] });
+		}
+	}
+});
+`;
+
 class McpStdioClient {
-	constructor() {
-		this.proc = spawn("node", [PROXY], { stdio: ["pipe", "pipe", "pipe"] });
+	constructor(opts = {}) {
+		this.proc = spawn("node", [PROXY], {
+			stdio: ["pipe", "pipe", "pipe"],
+			env: { ...process.env, ...(opts.env ?? {}) },
+			cwd: opts.cwd,
+		});
 		this.buf = "";
 		this.nextId = 1;
 		this.pending = new Map();
@@ -106,6 +134,156 @@ describe("flint-mcp-codemode stdio JSON-RPC", () => {
 			assert.match(text, /"pruned": true/);
 			assert.match(text, /distilled/);
 		} finally {
+			fs.rmSync(tmpRepo, { recursive: true, force: true });
+		}
+	});
+
+	test("loads project-local and direnv-env MCP servers", async () => {
+		const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "flint-test-mcp-"));
+		const fake = path.join(tmpRepo, "fake-mcp.mjs");
+		fs.writeFileSync(fake, FAKE_MCP_SOURCE, "utf8");
+		const envClient = new McpStdioClient({
+			env: {
+				FLINT_HARNESS_MCP_SERVERS: JSON.stringify({
+					mcpServers: {
+						"env-echo": { command: process.execPath, args: [fake] },
+					},
+				}),
+			},
+		});
+		try {
+			fs.mkdirSync(path.join(tmpRepo, ".flint-harness"), {
+				recursive: true,
+			});
+			fs.writeFileSync(
+				path.join(tmpRepo, ".flint-harness", "mcp-servers.json"),
+				JSON.stringify({
+					mcpServers: {
+						"project-echo": { command: process.execPath, args: [fake] },
+					},
+				}),
+				"utf8",
+			);
+
+			const discovered = await client.request("tools/call", {
+				name: "mcp_discover",
+				arguments: { cwd: tmpRepo },
+			});
+			assert.match(discovered.content[0].text, /project-echo/);
+
+			const called = await client.request("tools/call", {
+				name: "mcp_exec",
+				arguments: {
+					cwd: tmpRepo,
+					code: 'return await mcp["project-echo"].echo({ text: "hello" });',
+				},
+			});
+			assert.notEqual(called.isError, true);
+			assert.match(called.content[0].text, /"text": "hello"/);
+
+			const envDiscovered = await envClient.request("tools/call", {
+				name: "mcp_discover",
+				arguments: {},
+			});
+			assert.match(envDiscovered.content[0].text, /env-echo/);
+
+			const envCalled = await envClient.request("tools/call", {
+				name: "mcp_exec",
+				arguments: {
+					code: 'return await mcp["env-echo"].echo({ ok: 1 });',
+				},
+			});
+			assert.notEqual(envCalled.isError, true);
+			assert.match(envCalled.content[0].text, /"ok": 1/);
+		} finally {
+			envClient.close();
+			fs.rmSync(tmpRepo, { recursive: true, force: true });
+		}
+	});
+
+	test("speaks streamable HTTP MCP with SSE responses", async () => {
+		const server = http.createServer((req, res) => {
+			let body = "";
+			req.on("data", (chunk) => {
+				body += chunk;
+			});
+			req.on("end", () => {
+				const msg = JSON.parse(body);
+				if (msg.method === "initialize") {
+					res.writeHead(200, {
+						"content-type": "text/event-stream",
+						"mcp-session-id": "test-session",
+					});
+					res.end(
+						`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "http-fake", version: "1.0.0" } } })}\n\n`,
+					);
+				} else if (msg.method === "notifications/initialized") {
+					res.writeHead(202);
+					res.end();
+				} else if (msg.method === "tools/list") {
+					res.writeHead(200, { "content-type": "text/event-stream" });
+					res.end(
+						`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "http_echo", description: "HTTP echo", inputSchema: { type: "object", properties: { value: { type: "string" } } } }] } })}\n\n`,
+					);
+				} else if (msg.method === "tools/call") {
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							jsonrpc: "2.0",
+							id: msg.id,
+							result: {
+								content: [
+									{
+										type: "text",
+										text: JSON.stringify({
+											echoed: msg.params.arguments.value,
+											session: req.headers["mcp-session-id"],
+										}),
+									},
+								],
+							},
+						}),
+					);
+				} else {
+					res.writeHead(404);
+					res.end();
+				}
+			});
+		});
+		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const { port } = server.address();
+		const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "flint-test-http-"));
+		try {
+			fs.writeFileSync(
+				path.join(tmpRepo, ".mcp.json"),
+				JSON.stringify({
+					mcpServers: {
+						httpfake: {
+							type: "http",
+							url: `http://127.0.0.1:${port}/mcp`,
+						},
+					},
+				}),
+				"utf8",
+			);
+			const discovered = await client.request("tools/call", {
+				name: "mcp_discover",
+				arguments: { cwd: tmpRepo, server: "httpfake" },
+			});
+			assert.match(discovered.content[0].text, /http_echo/);
+
+			const called = await client.request("tools/call", {
+				name: "mcp_exec",
+				arguments: {
+					cwd: tmpRepo,
+					code: 'return await mcp.httpfake.http_echo({ value: "x" });',
+				},
+			});
+			assert.notEqual(called.isError, true);
+			assert.match(called.content[0].text, /"session": "test-session"/);
+		} finally {
+			server.closeAllConnections?.();
+			server.close();
 			fs.rmSync(tmpRepo, { recursive: true, force: true });
 		}
 	});

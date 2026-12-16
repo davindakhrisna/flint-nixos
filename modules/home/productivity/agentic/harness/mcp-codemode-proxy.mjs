@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
+import * as path from "node:path";
 import * as readline from "node:readline";
 import * as vm from "node:vm";
 import { queryBlastRadius } from "./blast-radius.mjs";
@@ -36,7 +37,7 @@ function safeStringify(value) {
 }
 
 class BackendMcpClient {
-	constructor(name, cfg, onExit) {
+	constructor(name, cfg, onExit, baseCwd) {
 		this.name = name;
 		this.onExit = onExit;
 		this.buffer = "";
@@ -45,8 +46,10 @@ class BackendMcpClient {
 		this.initPromise = null;
 		this.closed = false;
 
+		const spawnCwd = cfg.cwd ? path.resolve(baseCwd, String(cfg.cwd)) : baseCwd;
 		this.proc = spawn(cfg.command, cfg.args ?? [], {
 			env: { ...process.env, ...(cfg.env ?? {}) },
+			cwd: spawnCwd,
 			stdio: ["pipe", "pipe", "pipe"],
 		});
 		this.proc.stdout.on("data", (chunk) => this.onData(chunk.toString("utf8")));
@@ -195,37 +198,263 @@ class BackendMcpClient {
 	}
 }
 
-function loadBackendConfigs() {
+function parseSseMessages(text) {
+	const messages = [];
+	for (const event of text.replace(/\r\n/g, "\n").split("\n\n")) {
+		const data = event
+			.split("\n")
+			.filter((line) => line.startsWith("data:"))
+			.map((line) => line.slice(5).trimStart())
+			.join("\n")
+			.trim();
+		if (!data) continue;
+		try {
+			messages.push(JSON.parse(data));
+		} catch {
+			// Ignore non-JSON SSE noise
+		}
+	}
+	return messages;
+}
+
+class BackendHttpMcpClient {
+	constructor(name, cfg, onExit) {
+		this.name = name;
+		this.onExit = onExit;
+		this.headers =
+			cfg.headers && typeof cfg.headers === "object" ? cfg.headers : {};
+		this.url = String(cfg.url ?? "");
+		if (!/^https?:\/\//i.test(this.url)) {
+			throw new Error(`Backend MCP "${name}" has invalid url`);
+		}
+		this.nextId = 1;
+		this.sessionId = "";
+		this.initPromise = null;
+		this.closed = false;
+	}
+
+	async post(payload, timeoutMs = 30000) {
+		if (this.closed) {
+			throw new Error(`Backend MCP "${this.name}" is closed`);
+		}
+		const headers = {
+			"content-type": "application/json",
+			accept: "application/json, text/event-stream",
+			...this.headers,
+		};
+		if (this.sessionId) headers["mcp-session-id"] = this.sessionId;
+		const res = await fetch(this.url, {
+			method: "POST",
+			headers,
+			body: JSON.stringify(payload),
+			signal: AbortSignal.timeout(timeoutMs),
+		});
+		const sid = res.headers.get("mcp-session-id");
+		if (sid) this.sessionId = sid;
+		const text = await res.text();
+		if (!res.ok) {
+			throw new Error(
+				`Backend MCP "${this.name}" HTTP ${res.status}${text ? `: ${text.slice(0, 200)}` : ""}`,
+			);
+		}
+		if (!text.trim()) return [];
+		const contentType = res.headers.get("content-type") ?? "";
+		if (contentType.includes("text/event-stream")) {
+			return parseSseMessages(text);
+		}
+		try {
+			const parsed = JSON.parse(text);
+			return Array.isArray(parsed) ? parsed : [parsed];
+		} catch {
+			return parseSseMessages(text);
+		}
+	}
+
+	async request(method, params, timeoutMs = 30000) {
+		const id = this.nextId++;
+		const messages = await this.post(
+			{ jsonrpc: "2.0", id, method, params },
+			timeoutMs,
+		);
+		const msg = messages.find((m) => m && m.id === id);
+		if (!msg) {
+			throw new Error(
+				`Backend MCP "${this.name}" returned no response for ${method}`,
+			);
+		}
+		if (msg.error) {
+			throw new Error(msg.error.message ?? JSON.stringify(msg.error));
+		}
+		return msg.result;
+	}
+
+	async ensureInit() {
+		if (!this.initPromise) {
+			this.initPromise = (async () => {
+				await this.request("initialize", {
+					protocolVersion: "2024-11-05",
+					capabilities: {},
+					clientInfo: { name: "flint-mcp-codemode", version: "1.0.0" },
+				});
+				await this.post({
+					jsonrpc: "2.0",
+					method: "notifications/initialized",
+				});
+			})().catch((err) => {
+				this.initPromise = null;
+				throw err;
+			});
+		}
+		return this.initPromise;
+	}
+
+	async listTools() {
+		await this.ensureInit();
+		const res = await this.request("tools/list", {});
+		return res?.tools ?? [];
+	}
+
+	async callTool(name, args) {
+		await this.ensureInit();
+		const res = await this.request("tools/call", { name, arguments: args });
+		if (res?.isError) {
+			const msg =
+				res.content?.map((c) => c.text ?? "").join("\n") || "MCP tool error";
+			throw new Error(msg);
+		}
+		const text =
+			res?.content?.map((c) => c.text ?? JSON.stringify(c)).join("\n") ?? "";
+		try {
+			return JSON.parse(text);
+		} catch {
+			return text;
+		}
+	}
+
+	close() {
+		if (this.closed) return;
+		this.closed = true;
+		if (this.onExit) this.onExit();
+		if (this.sessionId) {
+			const headers = { "mcp-session-id": this.sessionId, ...this.headers };
+			fetch(this.url, {
+				method: "DELETE",
+				headers,
+				signal: AbortSignal.timeout(2000),
+			}).catch(() => {});
+		}
+	}
+}
+
+const DEFAULT_BACKEND_CONFIGS = {
+	tokensave: { command: "tokensave", args: ["serve"] },
+};
+
+function parseBackendServers(raw) {
+	if (!raw || typeof raw !== "object") return {};
+	const container =
+		raw.mcpServers && typeof raw.mcpServers === "object" ? raw.mcpServers : raw;
+	const out = {};
+	for (const [name, cfg] of Object.entries(container)) {
+		if (IGNORED_PROXY_KEYS.has(name) || !cfg || typeof cfg !== "object") {
+			continue;
+		}
+		if (typeof cfg.command === "string" || typeof cfg.url === "string") {
+			out[name] = cfg;
+		}
+	}
+	return out;
+}
+
+function readBackendConfigFile(file) {
+	try {
+		if (!fs.existsSync(file)) return {};
+		return parseBackendServers(JSON.parse(fs.readFileSync(file, "utf8")));
+	} catch {
+		return {};
+	}
+}
+
+function loadGlobalBackendConfigs() {
 	try {
 		if (fs.existsSync(PATHS.mcpServersFile)) {
 			const parsed = JSON.parse(fs.readFileSync(PATHS.mcpServersFile, "utf8"));
-			return parsed.mcpServers ?? {};
+			if (parsed && typeof parsed === "object") {
+				return parseBackendServers(parsed);
+			}
 		}
 	} catch {
 		// Fall back to default tokensave entry
 	}
-	return {
-		tokensave: { command: "tokensave", args: ["serve"] },
-	};
+	return { ...DEFAULT_BACKEND_CONFIGS };
+}
+
+function parseEnvBackendConfigs(cwd) {
+	const raw = process.env.FLINT_HARNESS_MCP_SERVERS?.trim();
+	if (!raw) return {};
+	try {
+		if (raw.startsWith("{")) {
+			return parseBackendServers(JSON.parse(raw));
+		}
+		return readBackendConfigFile(path.resolve(cwd || process.cwd(), raw));
+	} catch {
+		return {};
+	}
+}
+
+function loadBackendConfigs(cwd) {
+	let configs = loadGlobalBackendConfigs();
+	const dirs = [];
+	let dir = path.resolve(cwd || process.cwd());
+	while (true) {
+		dirs.push(dir);
+		const parent = path.dirname(dir);
+		if (parent === dir) break;
+		dir = parent;
+	}
+	for (const ancestor of dirs.reverse()) {
+		configs = {
+			...configs,
+			...readBackendConfigFile(path.join(ancestor, ".mcp.json")),
+		};
+		configs = {
+			...configs,
+			...readBackendConfigFile(
+				path.join(ancestor, ".flint-harness", "mcp-servers.json"),
+			),
+		};
+	}
+	return { ...configs, ...parseEnvBackendConfigs(cwd) };
+}
+
+function isHttpBackendConfig(cfg) {
+	const type = String(cfg.type ?? "").toLowerCase();
+	if (type === "http" || type === "streamable-http" || type === "remote") {
+		return true;
+	}
+	return !cfg.command && typeof cfg.url === "string";
 }
 
 const clients = new Map();
 const lspManager = new LspManager();
-function getClient(server) {
-	const existing = clients.get(server);
+function getClient(server, cwd) {
+	const effectiveCwd = path.resolve(cwd || process.cwd());
+	const cacheKey = `${server}::${effectiveCwd}`;
+	const existing = clients.get(cacheKey);
 	if (existing) return existing;
-	const configs = loadBackendConfigs();
+	const configs = loadBackendConfigs(effectiveCwd);
 	const cfg = configs[server];
 	if (!cfg) {
 		const avail = Object.keys(configs).join(", ") || "(none)";
 		throw new Error(
-			`Unknown backend MCP "${server}". Configured in ${PATHS.mcpServersFile}: ${avail}`,
+			`Unknown backend MCP "${server}". Configured in ${PATHS.mcpServersFile}, project .mcp.json/.flint-harness/mcp-servers.json, or FLINT_HARNESS_MCP_SERVERS: ${avail}`,
 		);
 	}
-	const client = new BackendMcpClient(server, cfg, () =>
-		clients.delete(server),
-	);
-	clients.set(server, client);
+	const onExit = () => clients.delete(cacheKey);
+	const client = isHttpBackendConfig(cfg)
+		? new BackendHttpMcpClient(server, cfg, onExit)
+		: new BackendMcpClient(server, cfg, onExit, effectiveCwd);
+	clients.set(cacheKey, client);
 	return client;
 }
 
@@ -245,6 +474,11 @@ const PROXY_TOOLS = [
 				query: {
 					type: "string",
 					description: "Optional substring filter on tool name/description.",
+				},
+				cwd: {
+					type: "string",
+					description:
+						"Optional working directory for project-local MCP discovery.",
 				},
 			},
 		},
@@ -276,14 +510,15 @@ const PROXY_TOOLS = [
 ];
 
 async function handleDiscover(args) {
-	const configs = loadBackendConfigs();
+	const cwd = String(args?.cwd ?? process.cwd());
+	const configs = loadBackendConfigs(cwd);
 	if (!args?.server) {
 		const names = Object.keys(configs);
 		return names.length
 			? `Servers: ${names.join(", ")}\nBuilt-in in mcp_exec: harness.lsp.{diagnostics,definition,references,hover}, harness.blastRadius(file), harness.tools.{list,save,run,prune}`
-			: `No backend MCP servers configured in ${PATHS.mcpServersFile}`;
+			: `No backend MCP servers configured in ${PATHS.mcpServersFile} or project config`;
 	}
-	const tools = await getClient(args.server).listTools();
+	const tools = await getClient(args.server, cwd).listTools();
 	const q = String(args.query ?? "").toLowerCase();
 	const filtered = q
 		? tools.filter(
@@ -340,7 +575,7 @@ async function handleExec(args) {
 								return undefined;
 							}
 							return (toolArgs = {}) =>
-								getClient(serverKey).callTool(toolKey, toolArgs);
+								getClient(serverKey, cwd).callTool(toolKey, toolArgs);
 						},
 					},
 				);
