@@ -2,11 +2,13 @@
   flake.homeModules.complementary = {
     lib,
     pkgs,
+    inputs,
     osConfig ? {},
     ...
   }: let
     # Shipped together with var.features.agents so harness quality is always enforced
     enabled = osConfig.var.features.agents or false;
+    handyPackage = inputs.handy.packages.${pkgs.stdenv.hostPlatform.system}.handy;
 
     harnessDir = ./harness;
     rulesDir = ./rules;
@@ -302,12 +304,17 @@
         Run `flint-harness guide` and `flint-harness loop status`, then summarize the workflow guide and verification defaults concisely.
       '';
   in {
+    imports = [inputs.handy.homeManagerModules.default];
+
     config = lib.mkIf enabled {
       home = {
         packages = with pkgs; [
           flintHarness
           flintMcpCodemode
           updateHarnessTools
+          handyPackage
+          wtype
+          wl-clipboard
           alejandra
           biome
           deadnix
@@ -346,6 +353,27 @@
         };
 
         activation = {
+          configureHandySettings = lib.hm.dag.entryAfter ["writeBoundary"] ''
+            if [[ ! -v DRY_RUN ]]; then
+              handy_store="$HOME/.local/share/com.pais.handy/settings_store.json"
+              mkdir -p "$(dirname "$handy_store")"
+              if [[ ! -f "$handy_store" ]]; then
+                printf '%s\n' '{"settings":{}}' > "$handy_store"
+              fi
+              handy_store_tmp="$(mktemp "$handy_store.tmp.XXXXXX")"
+              if ${pkgs.jq}/bin/jq '
+                .settings = (.settings // {})
+                | .settings.keyboard_implementation = "handy_keys"
+                | .settings.autostart_enabled = false
+              ' "$handy_store" > "$handy_store_tmp"; then
+                mv -f "$handy_store_tmp" "$handy_store"
+              else
+                rm -f "$handy_store_tmp"
+                echo "Warning: skipping $handy_store update (could not parse as JSON)" >&2
+              fi
+            fi
+          '';
+
           seedFlintHarnessConfig = lib.hm.dag.entryAfter ["writeBoundary"] ''
             if [[ ! -v DRY_RUN ]]; then
               mkdir -p "$HOME/.config/flint-harness" "$HOME/.config/opencode"
@@ -413,6 +441,8 @@
           '';
         };
       };
+
+      services.handy.enable = true;
 
       systemd.user = {
         services.update-harness-tools = {
