@@ -103,6 +103,7 @@
         tools = lib.mkEnableOption "developer tools";
         creative = lib.mkEnableOption "creative software (Godot, Blender, LibreSprite)";
         agents = lib.mkEnableOption "AI agent CLIs, skills, extensions, and complementary harness engineering";
+        dictation = lib.mkEnableOption "offline voice dictation with Voxtype";
       };
 
       extra = {
@@ -135,6 +136,10 @@
       {
         assertion = !config.var.features.opentabletdriver || config.var.features.desktop;
         message = "var.features.opentabletdriver requires var.features.desktop.";
+      }
+      {
+        assertion = !config.var.features.dictation || config.var.features.desktop;
+        message = "var.features.dictation requires var.features.desktop.";
       }
     ];
   };

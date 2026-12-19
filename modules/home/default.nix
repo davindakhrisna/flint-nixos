@@ -12,6 +12,7 @@
       creative
       agents
       complementary
+      dictation
     ];
   };
 }

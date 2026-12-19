@@ -31,4 +31,5 @@ require("modules.rules")
 require("modules.keybinds")
 
 pcall(require, "modules.extra")
+pcall(require, "modules.dictation")
 pcall(require, "modules.lid")
