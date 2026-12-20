@@ -81,7 +81,7 @@
 
             # Virtualization
             docker = true;
-            waydroid = true;
+            waydroid = false;
             libvirt = true;
 
             # Gaming

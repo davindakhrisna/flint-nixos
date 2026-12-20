@@ -6,7 +6,7 @@ async function runHarnessStdin(subcommand, stdinText) {
 	const args = harnessCli ? [harnessCli, subcommand] : [subcommand];
 	const child = execFile(cmd, args, {
 		encoding: "utf8",
-		timeout: subcommand === "opencode-stop" ? 180000 : 120000,
+		timeout: subcommand === "opencode-stop" ? 300000 : 120000,
 	});
 	const resultPromise = new Promise((resolve, reject) => {
 		let stdout = "";

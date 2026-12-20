@@ -9,7 +9,7 @@
 
 - Every file write runs single-file formatting, linting, and compiler diagnostics (`biome`, `alejandra` + `nix-instantiate` + `statix` + `deadnix`, `ruff`, `stylua` + `selene`/`luac`, `shfmt` + `shellcheck`).
 - When the verification loop is enabled for a conversation (`flint-harness loop on|off|ask`), completing a code task runs project-level compiler/tests + a fresh-context adversarial review (same model, medium effort) checking for bugs, runtime failure modes, and bottlenecks (max 2 rounds).
-- If no test suite or feature map exists, offer via `ask_question` / `ask_user` (Yes/No) rather than assuming.
+- If no test suite or feature map exists, offer via `ask_question` / `ask_user` (Yes/No) rather than assuming. Store feature maps at `.tmp/FEATURE_MAP.md` and keep `.tmp/` gitignored.
 
 ## 3. Doom-Loop Discipline
 

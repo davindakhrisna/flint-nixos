@@ -137,6 +137,7 @@
 
     agyPluginJson = builtins.toJSON {
       name = "flint-harness";
+      version = "1.0.0";
     };
 
     agyHooksJson = builtins.toJSON {
@@ -160,7 +161,7 @@
               {
                 type = "command";
                 command = "${lib.getExe flintHarness} agy-post";
-                timeout = 45;
+                timeout = 120;
               }
             ];
           }
@@ -169,7 +170,7 @@
           {
             type = "command";
             command = "${lib.getExe flintHarness} agy-stop";
-            timeout = 180;
+            timeout = 300;
           }
         ];
       };
@@ -194,9 +195,29 @@
 
       - If the user passed `on`, `off`, `ask`, or `status` for this conversation, run:
         `flint-harness loop --session "$ANTIGRAVITY_CONVERSATION_ID" <mode>`
-      - If the user asked to change the global default, omit `--session`:
+      - If the user explicitly asked to change the global default, omit `--session`:
         `flint-harness loop <mode>`
+      - Use `/flint-reviewer` when the user wants an interactive enable/disable dialog.
       - Report the returned JSON state concisely in one line.
+    '';
+
+    flintReviewerSkill = ''
+      ---
+      name: flint-reviewer
+      description: Enable or disable the Flint AI reviewer (verification loop) for this conversation via an interactive Yes/No dialog.
+      ---
+
+      If the user did not include an explicit mode (`on`, `off`, `ask`, or `status`), call the `ask_question` tool to open a Yes/No dialog asking:
+      "Aktifkan Flint AI reviewer (compiler/tests + fresh-context adversarial review) untuk conversation ini?"
+
+      Do not ask that question in plain text; use the tool dialog. Then apply the answer to this conversation:
+      - Yes: `flint-harness loop --session "$ANTIGRAVITY_CONVERSATION_ID" on`
+      - No: `flint-harness loop --session "$ANTIGRAVITY_CONVERSATION_ID" off`
+
+      If the user already passed `on`, `off`, `ask`, or `status`, skip the dialog and run:
+      `flint-harness loop --session "$ANTIGRAVITY_CONVERSATION_ID" <mode>`
+
+      Report the returned JSON state concisely in one line.
     '';
 
     speculateSkill = ''
@@ -258,10 +279,25 @@
       opencodeCommand
       "Toggle or inspect the Flint verification loop (on, off, ask, status)."
       ''
-        Run `flint-harness loop` to inspect or change the verification loop setting for `$ARGUMENTS`:
-        - Global change or `status`: `flint-harness loop $ARGUMENTS`
-        - Per-session override: pass `--session <id>` when targeting a single session
+        Run `flint-harness loop` to inspect or change the verification loop setting:
+        - Per-conversation (default): run `flint-harness loop --session "$OPENCODE_SESSION_ID" <mode>` using `$ARGUMENTS` (use `status` when no arguments were given).
+        - Change the global default only when the user explicitly asks for it: `flint-harness loop <mode>`.
+        - Use `/flint-reviewer` when the user wants an interactive enable/disable dialog.
         Report the returned JSON concisely in one line.
+      '';
+
+    opencodeFlintReviewerCmd =
+      opencodeCommand
+      "Enable or disable the Flint AI reviewer (verification loop) for this conversation via an interactive question dialog."
+      ''
+        If `$ARGUMENTS` does not contain an explicit mode (`on`, `off`, `ask`, or `status`), you MUST call the `question` tool to open a dialog asking whether to enable or disable the Flint AI reviewer (compiler/tests + fresh-context adversarial review) for this conversation. Offer explicit Enable and Disable options instead of asking in plain text.
+
+        Then apply the chosen mode to the current OpenCode session using `OPENCODE_SESSION_ID` in the shell:
+        - Enable: `flint-harness loop --session "$OPENCODE_SESSION_ID" on`
+        - Disable: `flint-harness loop --session "$OPENCODE_SESSION_ID" off`
+        - Ask each new conversation: `flint-harness loop --session "$OPENCODE_SESSION_ID" ask`
+
+        If `$ARGUMENTS` already contains `on`, `off`, `ask`, or `status`, skip the dialog and run that action for this conversation. Report the returned JSON state concisely.
       '';
 
     opencodeSpeculateCmd =
@@ -299,7 +335,7 @@
       opencodeCommand
       "Show the Flint harness workflow guide and current verification configuration."
       ''
-        Run `flint-harness guide` and `flint-harness loop status`, then summarize the workflow guide and verification defaults concisely.
+        Run `flint-harness guide` and `flint-harness loop --session "$OPENCODE_SESSION_ID" status`, then summarize the workflow guide and verification defaults concisely.
       '';
   in {
     config = lib.mkIf enabled {
@@ -323,12 +359,13 @@
 
         file = {
           # Antigravity CLI native plugin (keeps ~/.gemini/config/{hooks,mcp_config}.json writable
-          # and exposes /verify-loop, /speculate, /blast-radius, /harness-eval, /harness-feedback)
+          # and exposes /verify-loop, /flint-reviewer, /speculate, /blast-radius, /harness-eval, /harness-feedback)
           ".gemini/config/plugins/flint-harness/plugin.json".text = agyPluginJson;
           ".gemini/config/plugins/flint-harness/hooks.json".text = agyHooksJson;
           ".gemini/config/plugins/flint-harness/mcp_config.json".text = codemodeMcpJson;
           ".gemini/config/plugins/flint-harness/rules/AGENTS.md".text = combinedRules;
           ".gemini/config/plugins/flint-harness/skills/verify-loop/SKILL.md".text = verifyLoopSkill;
+          ".gemini/config/plugins/flint-harness/skills/flint-reviewer/SKILL.md".text = flintReviewerSkill;
           ".gemini/config/plugins/flint-harness/skills/speculate/SKILL.md".text = speculateSkill;
           ".gemini/config/plugins/flint-harness/skills/blast-radius/SKILL.md".text = blastRadiusSkill;
           ".gemini/config/plugins/flint-harness/skills/harness-eval/SKILL.md".text = harnessEvalSkill;
@@ -338,6 +375,7 @@
           # OpenCode V2 rules & native slash commands (MCP + config.json remain mutable in ~/.config/opencode/)
           ".config/opencode/AGENTS.md".text = combinedRules;
           ".config/opencode/commands/verify-loop.md".text = opencodeVerifyLoopCmd;
+          ".config/opencode/commands/flint-reviewer.md".text = opencodeFlintReviewerCmd;
           ".config/opencode/commands/speculate.md".text = opencodeSpeculateCmd;
           ".config/opencode/commands/blast-radius.md".text = opencodeBlastRadiusCmd;
           ".config/opencode/commands/harness-eval.md".text = opencodeEvalCmd;

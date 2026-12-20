@@ -37,6 +37,7 @@ export function detectProjectChecks(cwd) {
 	let hasTests = false;
 
 	const hasFeatureMap =
+		fs.existsSync(path.join(cwd, ".tmp", "FEATURE_MAP.md")) ||
 		fs.existsSync(path.join(cwd, "FEATURE_MAP.md")) ||
 		fs.existsSync(path.join(cwd, "docs", "feature-map.md"));
 
@@ -223,10 +224,14 @@ export function buildOpencodeRunArgs({
 	auto = false,
 	archived = true,
 	standalone = true,
+	agent = "",
+	format = "",
 }) {
 	const args = ["run"];
 	if (standalone) args.push("--standalone");
 	if (archived) args.push("--archived");
+	if (format) args.push("--format", format);
+	if (agent) args.push("--agent", agent);
 	if (auto) args.push("--auto");
 	const cleanModel = model && model !== "auto" ? model : "";
 	if (cleanModel) {
@@ -238,6 +243,33 @@ export function buildOpencodeRunArgs({
 	}
 	args.push(prompt);
 	return args;
+}
+
+const ANSI_ESCAPE_RE = new RegExp(
+	`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`,
+	"g",
+);
+
+export function parseOpencodeOutput(raw) {
+	const cleaned = String(raw ?? "").replace(ANSI_ESCAPE_RE, "");
+	const texts = [];
+	let sawJsonEvent = false;
+	for (const line of cleaned.split("\n")) {
+		const trimmed = line.trim();
+		if (!trimmed.startsWith("{")) continue;
+		try {
+			const event = JSON.parse(trimmed);
+			if (!event || typeof event !== "object") continue;
+			if (typeof event.type === "string") sawJsonEvent = true;
+			if (event.type === "text" && typeof event.part?.text === "string") {
+				texts.push(event.part.text);
+			}
+		} catch {
+			// Ignore non-JSON lines
+		}
+	}
+	if (sawJsonEvent) return texts.join("\n").trim();
+	return cleaned.trim();
 }
 
 export function invokeFreshContextPrompt({
@@ -259,8 +291,11 @@ export function invokeFreshContextPrompt({
 			auto: false,
 			archived: true,
 			standalone: true,
+			agent: "plan",
+			format: "json",
 		});
-		return execQuick("opencode", args, cwd, timeoutMs, internalEnv);
+		const res = execQuick("opencode", args, cwd, timeoutMs, internalEnv);
+		return { ...res, out: parseOpencodeOutput(res.out) };
 	}
 
 	const args = buildAgyPrintArgs({
@@ -465,7 +500,7 @@ export function evaluateStopHook(input, opts = {}) {
 	}
 	if (!hasFeatureMap) {
 		recommendations.push(
-			`No feature map detected — offer via \`${askTool}\` (Yes/No) to generate one if helpful.`,
+			`No feature map detected — offer via \`${askTool}\` (Yes/No) to generate \`.tmp/FEATURE_MAP.md\` (with \`.tmp/\` gitignored) if helpful.`,
 		);
 	}
 

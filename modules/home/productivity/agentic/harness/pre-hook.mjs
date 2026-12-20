@@ -426,7 +426,11 @@ export function evaluatePreHook(input, opts = {}) {
 			}
 
 			// Gate creating new markdown files outside artifact directories
+			const relFromCwd = path.relative(path.resolve(cwd), abs);
+			const isProjectTmp =
+				relFromCwd === ".tmp" || relFromCwd.startsWith(`.tmp${path.sep}`);
 			const isArtifact =
+				isProjectTmp ||
 				abs.includes("/.gemini/antigravity-cli/brain/") ||
 				abs.includes("/.config/opencode/");
 			if (

@@ -43,6 +43,7 @@ function runAgentInWorktree({ harness, worktreeDir, prompt, model, provider }) {
 			auto: true,
 			archived: true,
 			standalone: true,
+			format: "json",
 		});
 		return execFileAsync("opencode", args, {
 			cwd: worktreeDir,

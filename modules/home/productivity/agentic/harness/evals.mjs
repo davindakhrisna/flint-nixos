@@ -11,6 +11,7 @@ import {
 	detectProjectChecks,
 	evaluateStopHook,
 	invokeFreshContextPrompt,
+	parseOpencodeOutput,
 } from "./stop-hook.mjs";
 
 function makeTempFile(lines) {
@@ -319,6 +320,39 @@ export async function runTrajectoryEvals(opts = {}) {
 		mdGate.decision,
 	);
 
+	const featureRepo = fs.mkdtempSync(
+		path.join(os.tmpdir(), "flint-feature-map-"),
+	);
+	try {
+		const tmpFeatureMap = path.join(featureRepo, ".tmp", "FEATURE_MAP.md");
+		fs.mkdirSync(path.dirname(tmpFeatureMap), { recursive: true });
+		fs.writeFileSync(tmpFeatureMap, "# Feature Map\n", "utf8");
+		check(
+			"stop: detects FEATURE_MAP.md under .tmp",
+			detectProjectChecks(featureRepo).hasFeatureMap,
+		);
+		const tmpMdGate = evaluatePreHook(
+			{
+				cwd: featureRepo,
+				toolName: "write",
+				args: { path: ".tmp/OTHER.md", content: "# Scratch\n" },
+			},
+			{
+				config: cfg,
+				session: mkSession(),
+				dryRun: true,
+				ignoreInternalGuard: true,
+			},
+		);
+		check(
+			"pre: allows new markdown in project .tmp artifacts",
+			tmpMdGate.decision === "allow",
+			tmpMdGate.decision,
+		);
+	} finally {
+		fs.rmSync(featureRepo, { recursive: true, force: true });
+	}
+
 	// 8. Zero-suppression law & PostHook discipline warnings (non-blocking)
 	const sup = evaluatePreHook(
 		{
@@ -458,6 +492,25 @@ export async function runTrajectoryEvals(opts = {}) {
 			ocArgs.includes("--model") &&
 			ocArgs.includes("anthropic/claude-sonnet-5-5") &&
 			ocArgs.at(-1) === "review patch",
+	);
+
+	const ocFreshArgs = buildOpencodeRunArgs({
+		prompt: "review patch",
+		agent: "plan",
+		format: "json",
+	});
+	check(
+		"stop: opencode fresh-context args use plan agent and json output",
+		ocFreshArgs.includes("--agent") &&
+			ocFreshArgs.includes("plan") &&
+			ocFreshArgs.includes("--format") &&
+			ocFreshArgs.includes("json"),
+	);
+	check(
+		"stop: opencode json output parser extracts text events without ANSI",
+		parseOpencodeOutput(
+			'\u001b[0m\n> build · deepseek\n{"type":"step_start"}\n{"type":"text","part":{"text":"PASS"}}\n',
+		) === "PASS",
 	);
 
 	const ocShell = evaluatePreHook(

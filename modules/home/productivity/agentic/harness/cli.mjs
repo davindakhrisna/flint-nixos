@@ -82,8 +82,8 @@ const FLINT_GUIDE = [
 	"",
 	"2. 1-click Yes/No confirmation prompts:",
 	"   - Spawning subagents or creating new `.md` files (force_ask).",
-	"   - First coding turn in a new conversation for verification loop on/off (set default globally via `/verify-loop on` or `flint-harness loop on`).",
-	"   - When a repo lacks a test suite or feature map (`FEATURE_MAP.md` / `docs/feature-map.md`).",
+	"   - First coding turn in a new conversation for verification loop on/off (set default globally via `/verify-loop on` or `flint-harness loop on`; toggle this conversation interactively via `/flint-reviewer`).",
+	"   - When a repo lacks a test suite or feature map (`.tmp/FEATURE_MAP.md`, gitignored).",
 	"",
 	"3. On-demand token-costly triggers:",
 	"   - `/speculate <N> <task>` — Best-of-N parallel git worktrees for hard tasks or when offered by Doom-Loop Breaker.",
@@ -95,7 +95,7 @@ const FLINT_GUIDE = [
 	"5. Per-ecosystem config:",
 	"   - Add MCP servers: `~/.config/flint-harness/mcp-servers.json` (shared by AGY & OpenCode), project `.mcp.json`/`.flint-harness/mcp-servers.json`, or `FLINT_HARNESS_MCP_SERVERS` (inline JSON or file path).",
 	"   - Optional project smoke checks: `.flint-verify.json` at repo root.",
-	"   - Commands: `/flint`, `/verify-loop`, `/speculate`, `/blast-radius`, `/harness-eval`, `/harness-feedback`.",
+	"   - Commands: `/flint`, `/verify-loop`, `/flint-reviewer`, `/speculate`, `/blast-radius`, `/harness-eval`, `/harness-feedback`.",
 ].join("\n");
 
 function handleLoopCommand(args) {

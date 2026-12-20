@@ -10,11 +10,14 @@
     imperativeSkills = [
       "anthropics/skills@frontend-design"
       "mattpocock/skills@grill-me"
+      "mattpocock/skills@grilling"
       "mattpocock/skills@to-tickets"
+      "mattpocock/skills@setup-matt-pocock-skills"
       "DietrichGebert/ponytail@ponytail"
       "cloudflare/security-audit-skill@security-audit"
-      "brianlovin/agent-config@simplify"
       "obra/superpowers@systematic-debugging"
+      "obra/superpowers@test-driven-development"
+      "obra/superpowers@verification-before-completion"
       "vercel-labs/agent-skills@vercel-composition-patterns"
     ];
 
@@ -26,6 +29,8 @@
         ''
       )
       imperativeSkills;
+
+    obsoleteSkills = ["grill-with-docs"];
 
     updateAiTools = pkgs.writeShellApplication {
       name = "update-ai-tools";
@@ -49,8 +54,23 @@
         exec 9>"$HOME/.cache/update-ai-tools.lock"
         flock -n 9 || exit 0
 
+        run_installer() {
+          local url="$1"
+          local interpreter="$2"
+          shift 2
+          local installer status=0
+          installer=$(mktemp "$HOME/.cache/installer.XXXXXX")
+          if curl -fsSL "$url" -o "$installer"; then
+            "$interpreter" "$installer" "$@" || status=$?
+          else
+            status=$?
+          fi
+          rm -f "$installer"
+          return "$status"
+        }
+
         # Antigravity CLI
-        if curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir "$HOME/.local/bin"; then
+        if run_installer https://antigravity.google/cli/install.sh bash --dir "$HOME/.local/bin"; then
           if [[ -f "$HOME/.local/bin/agy" ]]; then
             tmp_agy=$(mktemp "$HOME/.local/bin/agy.tmp.XXXXXX")
             cp "$HOME/.local/bin/agy" "$tmp_agy"
@@ -63,12 +83,12 @@
         fi
 
         # OpenCode CLI
-        if ! curl -fsSL https://opencode.ai/v2/install | bash -s -- --no-modify-path; then
+        if ! run_installer https://opencode.ai/v2/install bash --no-modify-path; then
           echo "Warning: OpenCode installation failed or was skipped" >&2
         fi
 
         # T3 Code
-        if ! curl -fsSL https://t3.codes/install.sh | sh; then
+        if ! run_installer https://t3.codes/install.sh bash; then
           echo "Warning: T3 Code installation failed or was skipped" >&2
         fi
 
@@ -81,6 +101,16 @@
             rm -f "$skill_dir"
           fi
         done
+
+        # Remove skills superseded by the imperative list above
+        ${lib.concatMapStringsSep "\n" (
+            stale_skill: ''
+              rm -rf "$HOME/.agents/skills/${stale_skill}" \
+                "$HOME/.gemini/config/skills/${stale_skill}" \
+                "$HOME/.config/opencode/skills/${stale_skill}"
+            ''
+          )
+          obsoleteSkills}
 
         # Imperative agent skills (managed via npx skills)
         ${skillsInstallCommands}
