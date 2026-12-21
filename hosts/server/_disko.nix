@@ -1,44 +1,76 @@
 {lib, ...}: {
   disko.devices = {
     disk = {
-      server = {
+      main = {
         type = "disk";
-        device = lib.mkDefault "/dev/disk/by-id/ata-TOSHIBA_MQ01ABF050_17MLSM76S";
+        device = lib.mkDefault "/dev/sda";
         content = {
           type = "gpt";
           partitions = {
-            boot = {
-              size = "1M";
-              type = "EF02";
-            };
             ESP = {
-              size = "1G";
+              priority = 1;
+              name = "ESP";
+              size = "512M";
               type = "EF00";
               content = {
                 type = "filesystem";
-                preCreateHook = ''wipefs --all "$device"'';
                 format = "vfat";
                 mountpoint = "/boot";
-                mountOptions = ["umask=0077"];
+                mountOptions = [
+                  "fmask=0077"
+                  "dmask=0077"
+                ];
               };
             };
             swap = {
-              size = "4G";
-              type = "8200";
+              size = "16G";
               content = {
                 type = "swap";
-                preCreateHook = ''wipefs --all "$device"'';
-                randomEncryption = true;
-                resumeDevice = false;
+                discardPolicy = "both";
               };
             };
             root = {
               size = "100%";
               content = {
-                type = "filesystem";
-                preCreateHook = ''wipefs --all "$device"'';
-                format = "ext4";
-                mountpoint = "/";
+                type = "btrfs";
+                extraArgs = ["-f"];
+                subvolumes = {
+                  "@" = {
+                    mountpoint = "/";
+                    mountOptions = [
+                      "compress=zstd"
+                      "noatime"
+                    ];
+                  };
+                  "@home" = {
+                    mountpoint = "/home";
+                    mountOptions = [
+                      "compress=zstd"
+                      "noatime"
+                    ];
+                  };
+                  "@nix" = {
+                    mountpoint = "/nix";
+                    mountOptions = [
+                      "compress=zstd"
+                      "noatime"
+                    ];
+                  };
+                  "@persist" = {
+                    mountpoint = "/persist";
+                    mountOptions = [
+                      "compress=zstd"
+                      "noatime"
+                    ];
+                  };
+                  "@log" = {
+                    mountpoint = "/var/log";
+                    mountOptions = [
+                      "compress=zstd"
+                      "noatime"
+                    ];
+                  };
+                };
               };
             };
           };
@@ -46,4 +78,7 @@
       };
     };
   };
+
+  fileSystems."/var/log".neededForBoot = true;
+  fileSystems."/persist".neededForBoot = true;
 }

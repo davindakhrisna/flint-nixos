@@ -16,6 +16,7 @@
       self.nixosModules.server-hermes-quant
 
       ({
+        config,
         lib,
         pkgs,
         ...
@@ -24,18 +25,65 @@
         time.timeZone = "Asia/Jakarta";
         i18n.defaultLocale = "en_US.UTF-8";
 
+        boot = {
+          kernelParams = ["console=tty1" "consoleblank=0" "nomodeset"];
+          blacklistedKernelModules = [
+            "i915"
+            "xe"
+            "amdgpu"
+            "radeon"
+            "nouveau"
+            "nvidia"
+            "nvidia_drm"
+            "nvidia_modeset"
+            "nvidia_uvm"
+            "virtio_gpu"
+            "vmwgfx"
+          ];
+          consoleLogLevel = 7;
+          initrd.systemd.tpm2.enable = false;
+        };
+        systemd.tpm2.enable = false;
+
+        hardware.enableAllFirmware = true;
+
         security.sudo.wheelNeedsPassword = false;
         networking = {
-          useDHCP = true;
           firewall = {
             enable = true;
             interfaces.tailscale0.allowedTCPPorts = [22];
           };
-          networkmanager.enable = lib.mkForce false;
+          networkmanager.ensureProfiles = {
+            environmentFiles = [config.sops.secrets."server/wifi.env".path];
+            profiles."kost-vania" = {
+              connection = {
+                id = "KOST VANIA";
+                type = "wifi";
+                autoconnect = "true";
+                autoconnect-priority = "100";
+              };
+              wifi = {
+                ssid = "KOST VANIA";
+                mode = "infrastructure";
+              };
+              wifi-security = {
+                key-mgmt = "wpa-psk";
+                psk = "$KOST_VANIA_PSK";
+              };
+              ipv4.method = "auto";
+              ipv6.method = "auto";
+            };
+          };
+        };
+
+        systemd.settings.Manager = {
+          DefaultTimeoutStartSec = "infinity";
+          DefaultTimeoutStopSec = "infinity";
+          DefaultTimeoutAbortSec = "infinity";
+          DefaultDeviceTimeoutSec = "infinity";
         };
 
         services = {
-          avahi.enable = lib.mkForce false;
           samba-wsdd.enable = lib.mkForce false;
           gvfs.enable = lib.mkForce false;
 
@@ -43,7 +91,7 @@
 
           openssh = {
             enable = true;
-            openFirewall = false;
+            openFirewall = true;
             settings = {
               PasswordAuthentication = false;
               KbdInteractiveAuthentication = false;
@@ -61,7 +109,7 @@
             enable = true;
             hermesDomain = "hermes.kryisnn.my.id";
             mt5 = {
-              serve = false;
+              serve = true;
               domain = "mt5.kryisnn.my.id";
             };
           };

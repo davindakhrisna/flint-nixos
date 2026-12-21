@@ -19,6 +19,12 @@
       };
 
       secrets = {
+        "server/wifi.env" = {
+          key = "wifi-kost-vania.env";
+          mode = "0400";
+          restartUnits = ["NetworkManager-ensure-profiles.service"];
+        };
+
         "hermes-quant/hermes-quant.env" = {
           key = "hermes-quant.env";
           mode = "0600";
@@ -28,12 +34,6 @@
         "hermes-quant/caddy-auth.env" = {
           key = "caddy-auth.env";
           restartUnits = lib.optional (config.services.hermes-quant.enable && config.services.hermes-quant.mt5.serve) "caddy.service";
-        };
-
-        "hermes-quant/hermes-byok.env" = {
-          key = "hermes-byok.env";
-          mode = "0600";
-          restartUnits = lib.optional config.services.hermes-quant.enable "hermes-quant.service";
         };
       };
     };
