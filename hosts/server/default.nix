@@ -26,20 +26,7 @@
         i18n.defaultLocale = "en_US.UTF-8";
 
         boot = {
-          kernelParams = ["console=tty1" "consoleblank=0" "nomodeset"];
-          blacklistedKernelModules = [
-            "i915"
-            "xe"
-            "amdgpu"
-            "radeon"
-            "nouveau"
-            "nvidia"
-            "nvidia_drm"
-            "nvidia_modeset"
-            "nvidia_uvm"
-            "virtio_gpu"
-            "vmwgfx"
-          ];
+          kernelParams = ["console=tty1" "consoleblank=0"];
           consoleLogLevel = 7;
           initrd.systemd.tpm2.enable = false;
         };
@@ -118,6 +105,7 @@
         users.mutableUsers = false;
         users.users.kryisnn = {
           isNormalUser = true;
+          uid = 1001;
           hashedPassword = "!";
           linger = true;
           shell = pkgs.zsh;
@@ -149,8 +137,8 @@
             name = "davindakhrisna";
             email = "arpeggio.gns@gmail.com";
           };
-          cpu = null;
-          gpu = null;
+          cpu = "amd";
+          gpu = "amd";
           features = {
             desktop = false;
             developerKernelAccess = false;
