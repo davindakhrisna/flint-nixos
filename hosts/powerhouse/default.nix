@@ -95,7 +95,7 @@
 
             # Agents (includes complementary harness)
             agents = true;
-            dictation = true;
+            dictation = false;
           };
 
           extra = {

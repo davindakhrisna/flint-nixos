@@ -1,5 +1,6 @@
 {
   flake.homeModules.dictation = {
+    config,
     lib,
     pkgs,
     inputs,
@@ -144,7 +145,7 @@
             model = "Qwen3-ASR-1.7B-Q8_0.gguf";
             architecture = "qwen3_asr";
             language = "auto";
-            gguf_backend = "auto";
+            gguf_backend = "cpu_accel";
             on_demand_loading = true;
             streaming = false;
           };
@@ -154,6 +155,10 @@
           };
         };
       };
+
+      systemd.user.services.voxtype.Unit.X-Restart-Triggers = [
+        "${config.xdg.configFile."voxtype/config.toml".source}"
+      ];
     };
   };
 }

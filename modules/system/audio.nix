@@ -2,12 +2,18 @@
   flake.nixosModules.audio = {
     config,
     lib,
+    pkgs,
     ...
   }: {
     config = lib.mkIf config.var.features.audio {
       boot.extraModprobeConfig = ''
         options snd_hda_intel power_save=0 power_save_controller=N
       '';
+
+      environment.sessionVariables.LD_LIBRARY_PATH = [
+        "${pkgs.alsa-lib}/lib"
+        "${pkgs.libpulseaudio}/lib"
+      ];
 
       security.rtkit.enable = true;
       services = {
