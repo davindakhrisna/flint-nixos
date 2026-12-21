@@ -123,6 +123,7 @@
           hermes-quant = {
             enable = true;
             hermesDomain = "hermes.kryisnn.my.id";
+            tradingMode = "HERETIC";
             mt5 = {
               serve = true;
               domain = "mt5.kryisnn.my.id";

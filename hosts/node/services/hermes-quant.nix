@@ -41,6 +41,8 @@
         )}
         hermes_port=${lib.escapeShellArg (toString cfg.hermesPort)}
         hermes_webapp_public_url=${lib.escapeShellArg "https://${cfg.hermesDomain}"}
+        trading_mode=${lib.escapeShellArg cfg.tradingMode}
+        mt5_xvfb_screen=${lib.escapeShellArg cfg.mt5.xvfbScreen}
 
         install -d -m 0750 "$state_dir"
 
@@ -92,16 +94,26 @@
 
         (
           umask 077
-          awk '!/^(MT5_ENABLE_VNC|HERMES_WEBAPP_PUBLIC_URL)=/' "$env_file" >"$repo_dir/.env.tmp"
-          printf 'MT5_ENABLE_VNC=%s\nHERMES_WEBAPP_PUBLIC_URL=%s\n' \
+          awk '!/^(MT5_ENABLE_VNC|HERMES_WEBAPP_PUBLIC_URL|TRADING_MODE|MT5_XVFB_SCREEN)=/' "$env_file" >"$repo_dir/.env.tmp"
+          printf 'MT5_ENABLE_VNC=%s\nHERMES_WEBAPP_PUBLIC_URL=%s\nTRADING_MODE=%s\nMT5_XVFB_SCREEN=%s\n' \
             "$mt5_enable_vnc" \
-            "$hermes_webapp_public_url" >>"$repo_dir/.env.tmp"
+            "$hermes_webapp_public_url" \
+            "$trading_mode" \
+            "$mt5_xvfb_screen" >>"$repo_dir/.env.tmp"
           mv "$repo_dir/.env.tmp" "$repo_dir/.env"
         )
         install -d -o 1000 -g 1000 -m 0755 \
           "$repo_dir/config" \
           "$repo_dir/data/hermes" \
           "$repo_dir/backups"
+        chown -R 1000:1000 "$repo_dir/data/hermes"
+
+        cat >"$repo_dir/compose.override.yaml" <<'YAML'
+        services:
+          mt5:
+            tmpfs:
+              - /tmp
+        YAML
 
         cd "$repo_dir"
         docker-compose --profile hermes pull
@@ -143,6 +155,11 @@
         default = 9119;
       };
 
+      tradingMode = lib.mkOption {
+        type = lib.types.enum ["NORMAL" "HERETIC"];
+        default = "NORMAL";
+      };
+
       mt5 = {
         serve = lib.mkEnableOption "Expose MT5 noVNC desktop via Caddy";
 
@@ -154,6 +171,11 @@
         vncPort = lib.mkOption {
           type = lib.types.port;
           default = 3100;
+        };
+
+        xvfbScreen = lib.mkOption {
+          type = lib.types.str;
+          default = "1280x800x24";
         };
       };
 
@@ -285,11 +307,15 @@
             else "0"
           }" ${syncBin}
           grep -Fq "hermes_webapp_public_url=https://${hq.hermesDomain}" ${syncBin}
+          grep -Fq "trading_mode=${hq.tradingMode}" ${syncBin}
+          grep -Fq "mt5_xvfb_screen=${hq.mt5.xvfbScreen}" ${syncBin}
           grep -Fq "rsi_model=deepseek-v4.1-flash" ${syncBin}
           grep -Fq "rsi_provider=opencode-go" ${syncBin}
           grep -Fq "rsi_reasoning_effort=high" ${syncBin}
           grep -Fq 'MT5_ENABLE_VNC=' ${syncBin}
           grep -Fq 'HERMES_WEBAPP_PUBLIC_URL=' ${syncBin}
+          grep -Fq 'TRADING_MODE=' ${syncBin}
+          grep -Fq 'MT5_XVFB_SCREEN=' ${syncBin}
           grep -Fq 'setup-cron.sh' ${syncBin}
           grep -Eq '^export PATH="[^"]*-bash(-interactive)?-[0-9][^:"]*/bin(:|")' ${syncBin}
           ${lib.getExe' pkgs.coreutils "touch"} "$out"
