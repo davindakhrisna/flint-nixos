@@ -1,5 +1,5 @@
 {inputs, ...}: {
-  flake.nixosModules.server-secrets = {
+  flake.nixosModules.node-secrets = {
     config,
     lib,
     ...
@@ -19,7 +19,7 @@
       };
 
       secrets = {
-        "server/wifi.env" = {
+        "node/wifi.env" = {
           key = "wifi-kost-vania.env";
           mode = "0400";
           restartUnits = ["NetworkManager-ensure-profiles.service"];

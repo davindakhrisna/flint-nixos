@@ -3,7 +3,7 @@
   lib,
   ...
 }: {
-  flake.nixosModules.server-hermes-quant = {
+  flake.nixosModules.node-hermes-quant = {
     config,
     lib,
     pkgs,
@@ -260,7 +260,7 @@
 
   perSystem = {pkgs, ...}: {
     checks.hermes-quant-config = let
-      cfg = self.nixosConfigurations.server.config;
+      cfg = self.nixosConfigurations.node.config;
       hq = cfg.services.hermes-quant;
       vhosts = cfg.services.caddy.virtualHosts;
       execStart = cfg.systemd.services.hermes-quant.serviceConfig.ExecStart;

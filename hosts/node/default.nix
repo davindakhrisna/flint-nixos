@@ -3,7 +3,7 @@
   inputs,
   ...
 }: {
-  flake.nixosConfigurations.server = inputs.nixpkgs.lib.nixosSystem {
+  flake.nixosConfigurations.node = inputs.nixpkgs.lib.nixosSystem {
     system = "x86_64-linux";
     specialArgs = {inherit inputs self;};
     modules = [
@@ -11,9 +11,9 @@
       ./_disko.nix
       inputs.disko.nixosModules.disko
       self.nixosModules.system
-      self.nixosModules.server-secrets
-      self.nixosModules.server-caddy
-      self.nixosModules.server-hermes-quant
+      self.nixosModules.node-secrets
+      self.nixosModules.node-caddy
+      self.nixosModules.node-hermes-quant
 
       ({
         config,
@@ -21,12 +21,12 @@
         pkgs,
         ...
       }: {
-        networking.hostName = "server";
+        networking.hostName = "node";
         time.timeZone = "Asia/Jakarta";
         i18n.defaultLocale = "en_US.UTF-8";
 
         boot = {
-          kernelParams = ["console=tty1" "consoleblank=0"];
+          kernelParams = ["console=tty1" "consoleblank=1"];
           consoleLogLevel = 7;
           initrd.systemd.tpm2.enable = false;
         };
@@ -41,7 +41,7 @@
             interfaces.tailscale0.allowedTCPPorts = [22];
           };
           networkmanager.ensureProfiles = {
-            environmentFiles = [config.sops.secrets."server/wifi.env".path];
+            environmentFiles = [config.sops.secrets."node/wifi.env".path];
             profiles."kost-vania" = {
               connection = {
                 id = "KOST VANIA";
@@ -74,7 +74,11 @@
           samba-wsdd.enable = lib.mkForce false;
           gvfs.enable = lib.mkForce false;
 
-          getty.autologinUser = "kryisnn";
+          logind.settings.Login = {
+            HandleLidSwitch = "ignore";
+            HandleLidSwitchExternalPower = "ignore";
+            HandleLidSwitchDocked = "ignore";
+          };
 
           openssh = {
             enable = true;
@@ -164,16 +168,7 @@
         };
 
         home-manager.users.kryisnn = {
-          lib,
-          pkgs,
-          ...
-        }: {
           imports = [self.homeModules.default];
-          programs.zsh.initContent = lib.mkAfter ''
-            if [[ -t 0 && -t 1 && "$(tty)" == "/dev/tty1" && -z "''${SSH_CONNECTION:-}" ]]; then
-              exec ${pkgs.htop}/bin/htop
-            fi
-          '';
         };
 
         system.stateVersion = "26.05";

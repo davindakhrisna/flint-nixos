@@ -1,5 +1,5 @@
 {
-  flake.nixosModules.server-caddy = {
+  flake.nixosModules.node-caddy = {
     services.caddy.enable = true;
     networking.firewall.allowedTCPPorts = [80 443];
   };
