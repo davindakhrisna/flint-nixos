@@ -71,6 +71,30 @@
         };
 
         services = {
+          cloudflared = {
+            enable = true;
+            tunnels."38957240-f25b-492f-a429-6a297ce274f3" = {
+              credentialsFile = config.sops.secrets."cloudflared/credentials.json".path;
+              default = "http_status:404";
+              ingress = {
+                "hermes.kryisnn.my.id" = {
+                  service = "https://localhost:443";
+                  originRequest = {
+                    noTLSVerify = true;
+                    originServerName = "hermes.kryisnn.my.id";
+                  };
+                };
+                "mt5.kryisnn.my.id" = {
+                  service = "https://localhost:443";
+                  originRequest = {
+                    noTLSVerify = true;
+                    originServerName = "mt5.kryisnn.my.id";
+                  };
+                };
+              };
+            };
+          };
+
           samba-wsdd.enable = lib.mkForce false;
           gvfs.enable = lib.mkForce false;
 

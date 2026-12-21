@@ -19,6 +19,12 @@
       };
 
       secrets = {
+        "cloudflared/credentials.json" = {
+          key = "cloudflared-credentials.json";
+          mode = "0400";
+          restartUnits = ["cloudflared-tunnel-38957240-f25b-492f-a429-6a297ce274f3.service"];
+        };
+
         "node/wifi.env" = {
           key = "wifi-kost-vania.env";
           mode = "0400";
