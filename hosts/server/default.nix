@@ -24,8 +24,6 @@
         time.timeZone = "Asia/Jakarta";
         i18n.defaultLocale = "en_US.UTF-8";
 
-        disko.devices.disk.main.device = "/dev/sdb";
-
         security.sudo.wheelNeedsPassword = false;
         networking = {
           useDHCP = true;
