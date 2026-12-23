@@ -221,11 +221,13 @@
       services.caddy.virtualHosts =
         {
           ${cfg.hermesDomain}.extraConfig = ''
+            header X-Robots-Tag "noindex, nofollow"
             reverse_proxy 127.0.0.1:${toString cfg.hermesPort}
           '';
         }
         // lib.optionalAttrs cfg.mt5.serve {
           ${cfg.mt5.domain}.extraConfig = ''
+            header X-Robots-Tag "noindex, nofollow"
             basic_auth {
               {$MT5_BASIC_AUTH_USER} {$MT5_BASIC_AUTH_HASH}
             }
