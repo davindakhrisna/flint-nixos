@@ -41,6 +41,11 @@
         )}
         hermes_port=${lib.escapeShellArg (toString cfg.hermesPort)}
         hermes_webapp_public_url=${lib.escapeShellArg "https://${cfg.hermesDomain}"}
+        mt5_portal_public_url=${lib.escapeShellArg (
+          if cfg.mt5.serve
+          then "https://${cfg.mt5.domain}"
+          else ""
+        )}
         trading_mode=${lib.escapeShellArg cfg.tradingMode}
         mt5_xvfb_screen=${lib.escapeShellArg cfg.mt5.xvfbScreen}
 
@@ -92,12 +97,15 @@
         fi
         new_rev="$(git -C "$repo_dir" rev-parse HEAD)"
 
+        docker_gid="$(stat -c '%g' /var/run/docker.sock 2>/dev/null || echo 0)"
         (
           umask 077
-          awk '!/^(MT5_ENABLE_VNC|HERMES_WEBAPP_PUBLIC_URL|TRADING_MODE|MT5_XVFB_SCREEN)=/' "$env_file" >"$repo_dir/.env.tmp"
-          printf 'MT5_ENABLE_VNC=%s\nHERMES_WEBAPP_PUBLIC_URL=%s\nTRADING_MODE=%s\nMT5_XVFB_SCREEN=%s\n' \
+          awk '!/^(MT5_ENABLE_VNC|HERMES_WEBAPP_PUBLIC_URL|MT5_PORTAL_PUBLIC_URL|DOCKER_GID|TRADING_MODE|MT5_XVFB_SCREEN)=/' "$env_file" >"$repo_dir/.env.tmp"
+          printf 'MT5_ENABLE_VNC=%s\nHERMES_WEBAPP_PUBLIC_URL=%s\nMT5_PORTAL_PUBLIC_URL=%s\nDOCKER_GID=%s\nTRADING_MODE=%s\nMT5_XVFB_SCREEN=%s\n' \
             "$mt5_enable_vnc" \
             "$hermes_webapp_public_url" \
+            "$mt5_portal_public_url" \
+            "$docker_gid" \
             "$trading_mode" \
             "$mt5_xvfb_screen" >>"$repo_dir/.env.tmp"
           mv "$repo_dir/.env.tmp" "$repo_dir/.env"
@@ -309,6 +317,11 @@
             else "0"
           }" ${syncBin}
           grep -Fq "hermes_webapp_public_url=https://${hq.hermesDomain}" ${syncBin}
+          grep -Fq "mt5_portal_public_url=${
+            if hq.mt5.serve
+            then "https://${hq.mt5.domain}"
+            else ""
+          }" ${syncBin}
           grep -Fq "trading_mode=${hq.tradingMode}" ${syncBin}
           grep -Fq "mt5_xvfb_screen=${hq.mt5.xvfbScreen}" ${syncBin}
           grep -Fq "rsi_model=deepseek-v4.1-flash" ${syncBin}
@@ -316,6 +329,8 @@
           grep -Fq "rsi_reasoning_effort=high" ${syncBin}
           grep -Fq 'MT5_ENABLE_VNC=' ${syncBin}
           grep -Fq 'HERMES_WEBAPP_PUBLIC_URL=' ${syncBin}
+          grep -Fq 'MT5_PORTAL_PUBLIC_URL=' ${syncBin}
+          grep -Fq 'DOCKER_GID=' ${syncBin}
           grep -Fq 'TRADING_MODE=' ${syncBin}
           grep -Fq 'MT5_XVFB_SCREEN=' ${syncBin}
           grep -Fq 'setup-cron.sh' ${syncBin}
