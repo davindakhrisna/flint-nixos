@@ -77,6 +77,7 @@ export default {
 
 		const locationDir = ctx.location?.directory ?? process.cwd();
 		const sessionSpecs = new Map();
+		const sessionPromptSeq = new Map();
 		const activeStops = new Set();
 
 		async function getSessionMeta(sessionID) {
@@ -116,11 +117,22 @@ export default {
 		}
 
 		await ctx.session.hook("prompt", (event) => {
-			if (event?.sessionID && typeof event.prompt?.text === "string") {
-				sessionSpecs.set(event.sessionID, event.prompt.text);
+			const text =
+				typeof event?.prompt === "string"
+					? event.prompt
+					: typeof event?.prompt?.text === "string"
+						? event.prompt.text
+						: "";
+			if (event?.sessionID && text) {
+				sessionSpecs.set(event.sessionID, text);
+				const nextSeq = (sessionPromptSeq.get(event.sessionID) ?? 0) + 1;
+				sessionPromptSeq.set(event.sessionID, nextSeq);
 				if (sessionSpecs.size > 64) {
 					const oldest = sessionSpecs.keys().next().value;
-					if (oldest !== undefined) sessionSpecs.delete(oldest);
+					if (oldest !== undefined) {
+						sessionSpecs.delete(oldest);
+						sessionPromptSeq.delete(oldest);
+					}
 				}
 			}
 		});
@@ -144,6 +156,10 @@ export default {
 			const externalMcpServer =
 				ns && ns !== "flint-codemode" && mcpServers.has(ns) ? ns : "";
 
+			const promptText = sessionSpecs.get(event.sessionID) ?? "";
+			const promptSeq = sessionPromptSeq.get(event.sessionID) ?? 0;
+			const turnId = promptSeq > 0 ? `${promptSeq}:${promptText}` : promptText;
+
 			let res;
 			try {
 				res = await callHarness("opencode-pre", {
@@ -154,7 +170,8 @@ export default {
 					cwd: locationDir,
 					sessionId: event.sessionID,
 					modelName: meta.modelName,
-					lastUserInput: sessionSpecs.get(event.sessionID) ?? "",
+					lastUserInput: promptText,
+					turnId,
 				});
 			} catch {
 				return;

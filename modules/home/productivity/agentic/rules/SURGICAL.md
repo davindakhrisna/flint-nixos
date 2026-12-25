@@ -2,8 +2,9 @@
 
 ## 1. 200-Line Raw Read Hard Cap (Enforced by `flint-harness` PreHook)
 
-- Unbounded raw reads on files over 200 lines are hard-blocked.
+- Unbounded raw reads on text files over 200 lines are blocked by default (binary/media files such as images, PDFs, audio, and video are exempt).
 - Query **TokenSave** via `flint-codemode` (`mcp_exec`) first to locate exact symbols, call graphs, and impact radius, then read only targeted slices (<= 80 lines).
+- If the user explicitly asks to bypass a PreHook block for a specific call, inform them and retry on the next user turn to trigger a one-shot `force_ask` confirmation dialog.
 
 ## 2. MCP Codemode Only (Enforced by `flint-harness` PreHook)
 

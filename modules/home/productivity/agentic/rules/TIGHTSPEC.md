@@ -3,7 +3,7 @@
 ## 1. Zero-Suppression Law (Enforced by `flint-harness` PreHook)
 
 - NEVER add linter or type suppression directives (`@ts-ignore`, `@ts-expect-error`, `eslint-disable`, `# type: ignore`, `-- selene: allow`, `# statix ignore`).
-- NEVER modify or weaken compiler/linter configuration files (`tsconfig.json`, `biome.json`, `.eslintrc`, `ruff.toml`, `selene.toml`, `statix.toml`).
+- NEVER modify or weaken compiler/linter configuration files (`tsconfig.json`, `biome.json`, `.eslintrc`, `ruff.toml`, `selene.toml`, `statix.toml`) unless explicitly requested by the user (which triggers a one-shot `force_ask` confirmation).
 
 ## 2. Per-Edit & End-of-Task Verification (Enforced by `flint-harness` PostHook & StopHook)
 

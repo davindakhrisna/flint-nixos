@@ -382,6 +382,40 @@ describe("flint-harness CLI & OpenCode V2 plugin runtime", () => {
 			assert.equal(permCalls.length, 1);
 			assert.equal(permCalls[0].action, "flint_harness_gate");
 
+			// One-shot override flow across prompt turns in OpenCode V2
+			await hooks["session:prompt"]({
+				sessionID: "oc-idle-test",
+				prompt: { text: "fix lint errors" },
+			});
+			await assert.rejects(
+				() =>
+					hooks["tool:execute.before"]({
+						tool: "write",
+						sessionID: "oc-idle-test",
+						agent: "build",
+						messageID: "m1b",
+						id: "c1b",
+						info: { options: {} },
+						input: { path: path.join(tmpRepo, "biome.json"), content: "{}" },
+					}),
+				/protected config/,
+			);
+			await hooks["session:prompt"]({
+				sessionID: "oc-idle-test",
+				prompt: { text: "bypass sekali ini" },
+			});
+			await hooks["tool:execute.before"]({
+				tool: "write",
+				sessionID: "oc-idle-test",
+				agent: "build",
+				messageID: "m1c",
+				id: "c1c",
+				info: { options: {} },
+				input: { path: path.join(tmpRepo, "biome.json"), content: "{}" },
+			});
+			assert.equal(permCalls.length, 2);
+			assert.match(permCalls[1].metadata.reason, /one-shot override/i);
+
 			await assert.rejects(
 				() =>
 					hooks["tool:execute.before"]({

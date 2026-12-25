@@ -63,6 +63,7 @@ export function resolveSessionId(rawId, cwd) {
 		rawId ||
 		process.env.FLINT_HARNESS_SESSION ||
 		process.env.ANTIGRAVITY_CONVERSATION_ID ||
+		process.env.OPENCODE_SESSION_ID ||
 		process.env.PI_SESSION_ID ||
 		cwd ||
 		"default";
@@ -92,6 +93,8 @@ export function loadSession(sessionId) {
 		errorCounts: {},
 		doomResetCount: 0,
 		originalSpec: "",
+		lastUserInput: "",
+		lastDenied: null,
 		parentModel: "",
 		parentProvider: "",
 		updatedAt: Date.now(),

@@ -247,6 +247,10 @@ async function main() {
 		const res = await evaluatePostHook(payload);
 		if (!res.ok && res.message) {
 			writeJson({ overwriteResult: res.message });
+		} else if (Array.isArray(res.notes) && res.notes.length > 0) {
+			writeJson({
+				overwriteResult: `Edit verified.\n\n${res.notes.join("\n")}`,
+			});
 		} else {
 			writeJson({});
 		}
@@ -326,17 +330,28 @@ async function main() {
 
 	if (cmd === "eval") {
 		const llm = args.includes("--llm");
+		const strictCaptured = args.includes("--strict-captured");
 		const harnessIdx = args.indexOf("--harness");
 		const harness = harnessIdx >= 0 ? args[harnessIdx + 1] : "agy";
 		const modelIdx = args.indexOf("--model");
 		const model = modelIdx >= 0 ? args[modelIdx + 1] : "";
-		const res = await runTrajectoryEvals({ llm, harness, model });
+		const res = await runTrajectoryEvals({
+			llm,
+			strictCaptured,
+			harness,
+			model,
+		});
 		for (const c of res.cases) {
 			const mark = c.ok ? "PASS" : "FAIL";
 			console.log(`[${mark}] ${c.name}${c.detail ? ` (${c.detail})` : ""}`);
 		}
+		for (const d of res.capturedDrifts ?? []) {
+			console.log(
+				`[DRIFT] captured:${d.file} (${d.expected} -> ${d.actual}: ${d.key})`,
+			);
+		}
 		console.log(
-			`Trajectory evals: ${res.passed}/${res.total} passed (captured: ${res.capturedReplayed}, llm-replayed: ${res.llmReplayed})`,
+			`Trajectory evals: ${res.passed}/${res.total} passed (captured: ${res.capturedReplayed}, drifts: ${(res.capturedDrifts ?? []).length}, llm-replayed: ${res.llmReplayed})`,
 		);
 		if (!res.ok) process.exit(1);
 		return;

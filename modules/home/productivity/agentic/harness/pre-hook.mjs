@@ -22,11 +22,73 @@ const PROTECTED_PATTERNS = [
 const SUPPRESSION_RE =
 	/@ts-ignore|@ts-expect-error|eslint-disable|#\s*type:\s*ignore|--\s*selene:\s*allow|#\s*statix\s*ignore/;
 
-const DESTRUCTIVE_BASH_PATTERNS = [
-	/\brm\s+(?:-[a-zA-Z]*[rR][a-zA-Z]*\s+-[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*\s+-[a-zA-Z]*[rR]|-[a-zA-Z]*(?:[rR][a-zA-Z]*f|f[a-zA-Z]*[rR])[a-zA-Z]*|--(?:recursive|force)(?:\s+--(?:recursive|force))?)\b[\s\S]*?(?:^|\s)(?:\/\*?|~\/?|\$HOME\/?|\$\{HOME\}\/?)(?=$|\s|;|&&|\|\||\|)/,
+const CATASTROPHIC_BASH_PATTERNS = [
+	/\brm\s+(?:-[a-zA-Z]*[rR][a-zA-Z]*\s+-[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*\s+-[a-zA-Z]*[rR]|-[a-zA-Z]*(?:[rR][a-zA-Z]*f|f[a-zA-Z]*[rR])[a-zA-Z]*|--(?:recursive|force)(?:\s+--(?:recursive|force))?)\b[^\n;|&]*?(?:^|\s)(?:\/\*?|~\/?|\$HOME\/?|\$\{HOME\}\/?)(?=$|\s|;|&&|\|\||\|)/,
+];
+
+const GIT_DESTRUCTIVE_BASH_PATTERNS = [
 	/\bgit\s+reset\s+--hard\b/,
 	/\bgit\s+push\b[^\n;|&]*(?:--force(?:-with-lease)?|\s-f(?:\s|$))/,
 ];
+
+const BINARY_MEDIA_EXTENSIONS = new Set([
+	".png",
+	".jpg",
+	".jpeg",
+	".webp",
+	".gif",
+	".bmp",
+	".ico",
+	".heic",
+	".heif",
+	".avif",
+	".tiff",
+	".tif",
+	".ppm",
+	".pgm",
+	".pbm",
+	".pdf",
+	".docx",
+	".doc",
+	".pptx",
+	".ppt",
+	".xlsx",
+	".xls",
+	".odt",
+	".odp",
+	".ods",
+	".mp3",
+	".wav",
+	".m4a",
+	".aac",
+	".ogg",
+	".opus",
+	".flac",
+	".mp4",
+	".webm",
+	".mkv",
+	".mov",
+	".zip",
+	".tar",
+	".gz",
+	".bz2",
+	".xz",
+	".zst",
+	".7z",
+	".wasm",
+	".sqlite",
+	".db",
+]);
+
+const MEDIA_ARG_KEYS = [
+	"ImageOptions",
+	"DocumentOptions",
+	"SpreadsheetOptions",
+	"AudioOptions",
+	"VideoOptions",
+];
+
+const ONE_SHOT_OVERRIDE_TTL_MS = 15 * 60 * 1000;
 
 const SIMPLE_TRIVIAL_CMD_RE =
 	/^(?:pwd|whoami|id|date|true|false|echo\s+[^|;&<>`]+|mkdir\s+[^|;&<>`]+|touch\s+[^|;&<>`]+|chmod\s+[^|;&<>`]+|mv\s+[^|;&<>`]+|cp\s+[^|;&<>`]+|rm\s+[^|;&<>`]+)$/;
@@ -82,6 +144,31 @@ function isRegularFile(filePath) {
 		return fs.statSync(filePath).isFile();
 	} catch {
 		return false;
+	}
+}
+
+export function isBinaryOrMediaFile(filePath, args = {}) {
+	if (args && typeof args === "object") {
+		for (const key of MEDIA_ARG_KEYS) {
+			if (args[key] !== undefined) return true;
+		}
+	}
+	const ext = path.extname(filePath).toLowerCase();
+	if (ext && BINARY_MEDIA_EXTENSIONS.has(ext)) return true;
+	if (!isRegularFile(filePath)) return false;
+	let fd = -1;
+	try {
+		fd = fs.openSync(filePath, "r");
+		const buf = Buffer.allocUnsafe(8192);
+		const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0);
+		for (let i = 0; i < bytesRead; i++) {
+			if (buf[i] === 0) return true;
+		}
+		return false;
+	} catch {
+		return false;
+	} finally {
+		if (fd >= 0) fs.closeSync(fd);
 	}
 }
 
@@ -251,7 +338,14 @@ export function evaluatePreHook(input, opts = {}) {
 	);
 	const session = opts.session ?? loadSession(sessionId);
 
-	// Persist exact Antigravity metadata (modelName, lastUserInput, transcriptPath) on session
+	const currentUserInput =
+		typeof input.lastUserInput === "string" ? input.lastUserInput.trim() : "";
+	const turnKey =
+		typeof input.turnId === "string" && input.turnId.trim()
+			? input.turnId.trim()
+			: currentUserInput;
+
+	// Persist exact Antigravity metadata (modelName, originalSpec, lastUserInput, transcriptPath) on session
 	let metaChanged = false;
 	if (
 		typeof input.modelName === "string" &&
@@ -263,9 +357,16 @@ export function evaluatePreHook(input, opts = {}) {
 			metaChanged = true;
 		}
 	}
-	if (typeof input.lastUserInput === "string" && input.lastUserInput) {
-		if (session.originalSpec !== input.lastUserInput) {
-			session.originalSpec = input.lastUserInput;
+	if (currentUserInput) {
+		if (session.lastUserInput !== currentUserInput) {
+			session.lastUserInput = currentUserInput;
+			metaChanged = true;
+		}
+		if (
+			(!session.originalSpec || currentUserInput.length >= 24) &&
+			session.originalSpec !== currentUserInput
+		) {
+			session.originalSpec = currentUserInput;
 			metaChanged = true;
 		}
 	}
@@ -292,13 +393,58 @@ export function evaluatePreHook(input, opts = {}) {
 		}
 	};
 
+	const denyOrEscalateOneShot = ({
+		rule,
+		target,
+		reason,
+		allowDirectAsk = false,
+	}) => {
+		const normTarget = String(target ?? "");
+		if (allowDirectAsk) {
+			const askReason = `PreHook one-shot confirmation (${rule}): ${reason} Approve ONCE for this tool call?`;
+			record("force_ask", `${rule}:direct-ask`, askReason);
+			return { decision: "force_ask", reason: askReason };
+		}
+
+		const prev = session.lastDenied;
+		const canEscalate =
+			prev &&
+			prev.rule === rule &&
+			prev.target === normTarget &&
+			Boolean(turnKey) &&
+			prev.turnKey !== turnKey &&
+			Date.now() - (prev.ts ?? 0) <= ONE_SHOT_OVERRIDE_TTL_MS;
+
+		if (canEscalate) {
+			session.lastDenied = null;
+			if (!opts.dryRun) saveSession(session);
+			const askReason = `PreHook one-shot override approval (${rule}): ${reason} Approve ONCE for this tool call?`;
+			record("force_ask", `${rule}:one-shot-override`, askReason);
+			return { decision: "force_ask", reason: askReason };
+		}
+
+		session.lastDenied = {
+			rule,
+			target: normTarget,
+			turnKey,
+			ts: Date.now(),
+		};
+		if (!opts.dryRun) saveSession(session);
+		const fullReason = `${reason} If the user explicitly wants to bypass this guardrail once, ask them to reply and retry on the next turn for a 1-click one-shot approval prompt.`;
+		record("deny", rule, fullReason);
+		return { decision: "deny", reason: fullReason };
+	};
+
 	// 1. Hard-reject direct MCP calls that bypass flint-codemode proxy
 	if (toolName === "call_mcp_tool") {
 		const server = String(args.ServerName ?? args.server ?? "");
 		if (server && !ALLOWED_CODEMODE_SERVERS.has(server)) {
 			const reason = `PreHook blocked direct MCP call to "${server}". All MCP servers MUST be called through "flint-codemode" (mcp_discover / mcp_exec) to avoid token bloat.`;
-			record("deny", "mcp-codemode-only", reason);
-			return { decision: "deny", reason };
+			return denyOrEscalateOneShot({
+				rule: "mcp-codemode-only",
+				target: server,
+				reason,
+			});
 		}
 	} else if (
 		typeof input.externalMcpServer === "string" &&
@@ -306,15 +452,21 @@ export function evaluatePreHook(input, opts = {}) {
 		!ALLOWED_CODEMODE_SERVERS.has(input.externalMcpServer)
 	) {
 		const reason = `PreHook blocked direct MCP call to "${input.externalMcpServer}". Move external MCP servers to ~/.config/flint-harness/mcp-servers.json and call through "flint-codemode" (mcp_discover / mcp_exec).`;
-		record("deny", "mcp-codemode-only", reason);
-		return { decision: "deny", reason };
+		return denyOrEscalateOneShot({
+			rule: "mcp-codemode-only",
+			target: input.externalMcpServer,
+			reason,
+		});
 	} else if (
 		toolName.startsWith("mcp_") &&
 		!ALLOWED_CODEMODE_TOOLS.has(toolName)
 	) {
 		const reason = `PreHook blocked direct MCP tool "${toolName}". Route through flint-codemode (mcp_discover / mcp_exec).`;
-		record("deny", "mcp-codemode-only", reason);
-		return { decision: "deny", reason };
+		return denyOrEscalateOneShot({
+			rule: "mcp-codemode-only",
+			target: toolName,
+			reason,
+		});
 	}
 
 	// 2. Gate subagent invocations (no subagents unless asked)
@@ -327,8 +479,8 @@ export function evaluatePreHook(input, opts = {}) {
 	// 3. Bash: block destructive commands, rewrite via `rtk rewrite`, and wrap non-daemon Antigravity commands in `flint-harness run`
 	if (BASH_TOOLS.has(toolName)) {
 		const cmd = extractCommand(args);
-		if (DESTRUCTIVE_BASH_PATTERNS.some((re) => re.test(cmd))) {
-			const reason = `PreHook blocked destructive command: ${cmd}`;
+		if (CATASTROPHIC_BASH_PATTERNS.some((re) => re.test(cmd))) {
+			const reason = `PreHook blocked catastrophic command: ${cmd}`;
 			record("deny", "destructive-bash", reason);
 			if (!opts.dryRun) {
 				captureFailureFixture({
@@ -339,6 +491,24 @@ export function evaluatePreHook(input, opts = {}) {
 				});
 			}
 			return { decision: "deny", reason };
+		}
+
+		if (GIT_DESTRUCTIVE_BASH_PATTERNS.some((re) => re.test(cmd))) {
+			const reason = `PreHook blocked destructive command: ${cmd}`;
+			const res = denyOrEscalateOneShot({
+				rule: "destructive-bash",
+				target: cmd.trim().slice(0, 120),
+				reason,
+			});
+			if (res.decision === "deny" && !opts.dryRun) {
+				captureFailureFixture({
+					kind: "pre-hook",
+					key: `destructive:${cmd.slice(0, 60)}`,
+					input: { toolName, args: { command: cmd } },
+					expectedDecision: "deny",
+				});
+			}
+			return res;
 		}
 
 		const rtkCmd = maybeRewriteWithRtk(cmd, opts.rtkAvailable, opts.rtkRunner);
@@ -368,18 +538,22 @@ export function evaluatePreHook(input, opts = {}) {
 		return { decision: "allow" };
 	}
 
-	// 4. Raw file reads > maxRawReadLines (200): hard-deny unbounded reads, enforce TokenSave + <=80-line slice
+	// 4. Raw file reads > maxRawReadLines (200): deny unbounded text reads (skip binary/media files), allow one-shot user-confirmed override
 	if (READ_TOOLS.has(toolName)) {
 		const rawPath = extractPath(args);
 		if (!rawPath) return { decision: "allow" };
 		const abs = path.resolve(cwd, rawPath);
+		if (isBinaryOrMediaFile(abs, args)) return { decision: "allow" };
 		const totalLines = countFileLines(abs);
 		if (totalLines > config.maxRawReadLines) {
 			const win = computeReadWindow(args);
 			if (win <= 0 || win > config.maxSliceLines) {
 				const reason = `PreHook blocked raw read of ${rawPath} (${totalLines} lines > ${config.maxRawReadLines}). Query TokenSave via flint-codemode (mcp_exec) first, then pass a targeted slice <=${config.maxSliceLines} lines.`;
-				record("deny", "tokensave-raw-read-cap", reason);
-				return { decision: "deny", reason };
+				return denyOrEscalateOneShot({
+					rule: "tokensave-raw-read-cap",
+					target: abs,
+					reason,
+				});
 			}
 		}
 		return { decision: "allow" };
@@ -394,17 +568,30 @@ export function evaluatePreHook(input, opts = {}) {
 			const base = path.basename(p);
 			if (PROTECTED_PATTERNS.some((re) => re.test(base))) {
 				const reason = `PreHook blocked edit to protected config "${base}". Fix the underlying code instead of weakening linters.`;
-				record("deny", "protected-linter-config", reason);
-				return { decision: "deny", reason };
+				const userNamedConfig =
+					Boolean(currentUserInput) &&
+					currentUserInput.toLowerCase().includes(base.toLowerCase());
+				return denyOrEscalateOneShot({
+					rule: "protected-linter-config",
+					target: path.resolve(cwd, p),
+					reason,
+					allowDirectAsk: userNamedConfig,
+				});
 			}
 		}
 
+		const hasNonMarkdownTarget = targetPaths.some(
+			(p) => !p.toLowerCase().endsWith(".md"),
+		);
 		const written = extractWrittenText(args);
-		if (SUPPRESSION_RE.test(written)) {
+		if (hasNonMarkdownTarget && SUPPRESSION_RE.test(written)) {
 			const reason =
 				"PreHook blocked linter/type suppression directive (Zero-Suppression Law). Fix the root cause instead.";
-			record("deny", "zero-suppression", reason);
-			return { decision: "deny", reason };
+			return denyOrEscalateOneShot({
+				rule: "zero-suppression",
+				target: targetPaths.map((p) => path.resolve(cwd, p)).join(","),
+				reason,
+			});
 		}
 
 		for (const p of targetPaths) {

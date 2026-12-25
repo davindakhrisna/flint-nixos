@@ -384,11 +384,19 @@ export function evaluateStopHook(input, opts = {}) {
 		input.model ||
 		session.parentModel ||
 		"";
+	const latestInput =
+		typeof input.lastUserInput === "string" ? input.lastUserInput.trim() : "";
+	const baseSpec = input.spec || session.originalSpec || latestInput || "";
 	const activeSpec =
-		input.lastUserInput || input.spec || session.originalSpec || "";
+		latestInput && latestInput !== baseSpec && baseSpec
+			? `${baseSpec}\n\nLatest user follow-up: ${latestInput}`
+			: baseSpec;
 	const transcriptPath = input.transcriptPath || session.transcriptPath || "";
 
-	// Skip non-coding turns or user-cancelled/error stops
+	// Skip non-coding turns, active background tasks, or user-cancelled/error stops
+	if (input.fullyIdle === false) {
+		return { decision: "allow" };
+	}
 	const reason = String(input.terminationReason ?? "NO_TOOL_CALL");
 	if (reason !== "NO_TOOL_CALL" && reason !== "AGENT_END") {
 		return { decision: "allow" };

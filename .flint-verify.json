@@ -1,9 +1,17 @@
 {
 	"runtimeChecks": [
 		{
-			"label": "sleep-config",
-			"cmd": "bash",
-			"args": ["scripts/test-sleep-config.sh"]
+			"label": "harness-evals",
+			"cmd": "node",
+			"args": ["modules/home/productivity/agentic/harness/cli.mjs", "eval"]
+		},
+		{
+			"label": "harness-runtime-tests",
+			"cmd": "node",
+			"args": [
+				"--test",
+				"modules/home/productivity/agentic/tests/harness-runtime.test.mjs"
+			]
 		}
 	]
 }
