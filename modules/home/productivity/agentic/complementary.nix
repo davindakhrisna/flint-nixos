@@ -262,10 +262,76 @@
     flintSkill = ''
       ---
       name: flint
-      description: Show the Flint harness workflow guide, 5 human-intervention points, commands, and current session verification status.
+      description: Show the Flint harness workflow guide, 5 human-intervention points, commands, TUI dashboard, and current session verification status.
       ---
 
-      Run `flint-harness guide` and `flint-harness loop --session "$ANTIGRAVITY_CONVERSATION_ID" status`, then present the workflow guide and current loop/lastStop status concisely.
+      Run `flint-harness guide`, `flint-harness trust`, and `flint-harness loop --session "$ANTIGRAVITY_CONVERSATION_ID" status`, then present the workflow guide, trust metrics, TUI hint (`flint-harness`), and current loop/lastStop status concisely.
+    '';
+
+    flintModeSkill = ''
+      ---
+      name: flint-mode
+      description: Rigorous Flint engineering mode (explore -> architect -> edit minimal -> runtime prove -> review) aligned with Trust Pyramid, explicit subagent gate, and evidence discipline.
+      ---
+
+      Follow this sequence without skipping steps:
+      1. Explore first (`how`, `why`, `blast-radius`, TokenSave via `flint-codemode`) before editing.
+      2. Design boundaries and types (`architect`), subtracting unnecessary abstractions before adding code.
+      3. Implement the smallest clean root-cause diff in verifiable units (no quick fixes, suppressions, or unrequested comments/markdown).
+      4. Prove it works at runtime after your last edit (real tests, build, check, smoke/e2e, or `.flint-verify.json` `runtimeChecks` exiting 0).
+      5. Report concisely with empirical evidence (command + exit code + key output) and pass prose through `unslop` discipline.
+      6. Respect `no-unasked-subagents` (never auto-spawn subagents unless the user explicitly triggers them) and `verify-loop ask`.
+    '';
+
+    howSkill = ''
+      ---
+      name: how
+      description: Explain how existing code works using a single-agent structural pass (TokenSave, live LSP, blast-radius, targeted slices) without auto-spawning subagents.
+      ---
+
+      Explore the codebase directly (single-agent by default — do NOT spawn subagents unless the user explicitly asks):
+      1. Query TokenSave / LSP via `flint-codemode` (`mcp_exec`) to map entrypoints, symbols, and call graphs.
+      2. Run `flint-harness blast-radius <file>` when assessing change coupling.
+      3. Read targeted slices (<= 80 lines) to confirm runtime behavior and invariants.
+      4. Explain concisely: data flow, key invariants, edge cases, and exact `file:line` references.
+    '';
+
+    showMeYourWorkSkill = ''
+      ---
+      name: show-me-your-work
+      description: Maintain a concise decision and evidence audit trail at .tmp/decisions.tsv (gitignored) without auto-spawning cross-vendor subagents.
+      ---
+
+      Keep a tab-separated audit log at `.tmp/decisions.tsv` (create `.tmp/` if needed; keep it gitignored) with columns:
+      `ts	phase	decision	reason	evidence	result`
+
+      Append a row for every major design decision, edit milestone, verification command, and failure/recovery. Before handback, review the TSV top-to-bottom alongside `git diff` and highlight concrete evidence pointers (commands, exit codes, artifacts). Do NOT spawn a cross-vendor subagent automatically; only invoke one if the user explicitly asks or runs `/interrogate`.
+    '';
+
+    createVerificationSkill = ''
+      ---
+      name: create-verification-skill
+      description: Interview the repository and scaffold .flint-verify.json runtime checks (plus optional .tmp/verify-<app>.md notes) so stop-hook can prove real behavior.
+      ---
+
+      Inspect the repository directly (only ask the user what cannot be observed):
+      1. Identify surface (web UI, CLI/TUI, API, NixOS flake, library), startup command, drive method, observable evidence, and isolation constraints.
+      2. Create or update `.flint-verify.json` at the repo root with concrete `runtimeChecks` entries (`[{"label":"...","cmd":"...","args":["..."]}]`) that exercise real behavior (not just compilation).
+      3. Only write runbook notes at `.tmp/verify-<app>.md` (gitignored) when the user explicitly requests notes or a project verification runbook.
+      4. Run the scaffolded check(s) once and verify exit code 0 before finishing.
+    '';
+
+    interrogateSkill = ''
+      ---
+      name: interrogate
+      description: Explicit user-triggered adversarial stress-test that tries to break the current diff and proof; uses subagent confirmation gate with single-agent fresh-context fallback.
+      ---
+
+      Adversarially try to break the current working tree diff and recorded runtime evidence:
+      1. Inform the user that invoking a read-only adversarial subagent will trigger the `force_ask` confirmation gate.
+      2. If approved, inspect `git diff`, edge cases, concurrency/state assumptions, runtime proof gaps, and quick-fix smells via a fresh adversarial pass.
+      3. If the user declines subagent execution, perform the same adversarial checklist yourself in single-agent mode or suggest `flint-harness speculate` / `stop-hook` fresh-context review.
+      4. Report concrete findings with `file:line`, failure scenario, and root-cause fix — or `PASS` if none exist.
     '';
     opencodeCommand = desc: body: ''
       ---
@@ -333,9 +399,56 @@
 
     opencodeFlintCmd =
       opencodeCommand
-      "Show the Flint harness workflow guide and current verification configuration."
+      "Show the Flint harness workflow guide, trust metrics, TUI hint, and current verification configuration."
       ''
-        Run `flint-harness guide` and `flint-harness loop --session "$OPENCODE_SESSION_ID" status`, then summarize the workflow guide and verification defaults concisely.
+        Run `flint-harness guide`, `flint-harness trust`, and `flint-harness loop --session "$OPENCODE_SESSION_ID" status`, then summarize the workflow guide, trust metrics, TUI command (`flint-harness`), and verification defaults concisely.
+      '';
+
+    opencodeFlintModeCmd =
+      opencodeCommand
+      "Run rigorous Flint engineering mode (explore -> architect -> edit minimal -> runtime prove -> review)."
+      ''
+        Execute `$ARGUMENTS` following this strict sequence:
+        1. Explore first (`how`, `why`, `blast-radius`, TokenSave via `flint-codemode`).
+        2. Design types and boundaries (`architect`), subtracting before adding.
+        3. Make the smallest clean root-cause edit in verifiable units (no quick fixes, suppressions, or unrequested comments/markdown).
+        4. Prove behavior at runtime after your last edit (tests, build, check, smoke/e2e, or `.flint-verify.json` `runtimeChecks` exiting 0).
+        5. Summarize concisely with empirical evidence (command + exit code + output); avoid AI filler.
+        Respect `no-unasked-subagents` (never auto-spawn subagents unless explicitly requested) and `verify-loop ask`.
+      '';
+
+    opencodeHowCmd =
+      opencodeCommand
+      "Explain how existing code works in single-agent mode (no auto-subagents)."
+      ''
+        Answer `$ARGUMENTS` in single-agent mode (do NOT spawn subagents unless explicitly asked):
+        1. Query TokenSave / LSP via `flint-codemode` (`mcp_exec`) to map entrypoints and call graphs.
+        2. Run `flint-harness blast-radius <file>` when relevant.
+        3. Read targeted slices (<= 80 lines) to confirm behavior.
+        4. Explain data flow, invariants, edge cases, and `file:line` pointers concisely.
+      '';
+
+    opencodeShowMeYourWorkCmd =
+      opencodeCommand
+      "Maintain a decision and evidence audit trail at .tmp/decisions.tsv (gitignored)."
+      ''
+        Maintain `.tmp/decisions.tsv` (gitignored) with columns `ts	phase	decision	reason	evidence	result` for `$ARGUMENTS`.
+        Append rows for decisions, edits, verification runs, and failures. Review the TSV with `git diff` before handback. Do NOT auto-spawn cross-vendor subagents unless explicitly requested.
+      '';
+
+    opencodeCreateVerificationCmd =
+      opencodeCommand
+      "Interview the repo and scaffold .flint-verify.json runtime checks (+ optional .tmp/verify-<app>.md)."
+      ''
+        Inspect the repo for `$ARGUMENTS` (surface, startup, drive method, evidence, isolation), then scaffold `.flint-verify.json` with real `runtimeChecks` (`[{"label":"...","cmd":"...","args":["..."]}]`). Only write runbook notes in `.tmp/verify-<app>.md` (gitignored) if the user explicitly requests them. Run the scaffolded check(s) once and verify exit code 0.
+      '';
+
+    opencodeInterrogateCmd =
+      opencodeCommand
+      "Explicitly run an adversarial stress-test on the current diff and runtime evidence."
+      ''
+        Stress-test `$ARGUMENTS` (or the current `git diff` and recorded runtime evidence) adversarially.
+        If spawning a read-only subagent, let the `force_ask` confirmation gate prompt the user first; if declined, run the adversarial checklist directly in single-agent mode. Report concrete findings with `file:line`, failure mode, and root-cause fix — or `PASS`.
       '';
   in {
     config = lib.mkIf enabled {
@@ -371,6 +484,11 @@
           ".gemini/config/plugins/flint-harness/skills/harness-eval/SKILL.md".text = harnessEvalSkill;
           ".gemini/config/plugins/flint-harness/skills/harness-feedback/SKILL.md".text = harnessFeedbackSkill;
           ".gemini/config/plugins/flint-harness/skills/flint/SKILL.md".text = flintSkill;
+          ".gemini/config/plugins/flint-harness/skills/flint-mode/SKILL.md".text = flintModeSkill;
+          ".gemini/config/plugins/flint-harness/skills/how/SKILL.md".text = howSkill;
+          ".gemini/config/plugins/flint-harness/skills/show-me-your-work/SKILL.md".text = showMeYourWorkSkill;
+          ".gemini/config/plugins/flint-harness/skills/create-verification-skill/SKILL.md".text = createVerificationSkill;
+          ".gemini/config/plugins/flint-harness/skills/interrogate/SKILL.md".text = interrogateSkill;
 
           # OpenCode V2 rules & native slash commands (MCP + config.json remain mutable in ~/.config/opencode/)
           ".config/opencode/AGENTS.md".text = combinedRules;
@@ -381,6 +499,11 @@
           ".config/opencode/commands/harness-eval.md".text = opencodeEvalCmd;
           ".config/opencode/commands/harness-feedback.md".text = opencodeFeedbackCmd;
           ".config/opencode/commands/flint.md".text = opencodeFlintCmd;
+          ".config/opencode/commands/flint-mode.md".text = opencodeFlintModeCmd;
+          ".config/opencode/commands/how.md".text = opencodeHowCmd;
+          ".config/opencode/commands/show-me-your-work.md".text = opencodeShowMeYourWorkCmd;
+          ".config/opencode/commands/create-verification-skill.md".text = opencodeCreateVerificationCmd;
+          ".config/opencode/commands/interrogate.md".text = opencodeInterrogateCmd;
         };
 
         activation = {

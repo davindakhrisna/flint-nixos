@@ -345,8 +345,19 @@ export function evaluatePreHook(input, opts = {}) {
 			? input.turnId.trim()
 			: currentUserInput;
 
-	// Persist exact Antigravity metadata (modelName, originalSpec, lastUserInput, transcriptPath) on session
+	const harness =
+		opts.harness ??
+		input.harness ??
+		(process.env.OPENCODE_SESSION_ID || process.env.OPENCODE
+			? "opencode"
+			: "agy");
+
+	// Persist exact Antigravity metadata (modelName, originalSpec, lastUserInput, transcriptPath, lastHarness) on session
 	let metaChanged = false;
+	if (session.lastHarness !== harness) {
+		session.lastHarness = harness;
+		metaChanged = true;
+	}
 	if (
 		typeof input.modelName === "string" &&
 		input.modelName &&
@@ -384,6 +395,7 @@ export function evaluatePreHook(input, opts = {}) {
 		if (!opts.dryRun) {
 			logTrace({
 				phase: "pre",
+				harness,
 				sessionId,
 				tool: toolName,
 				decision,

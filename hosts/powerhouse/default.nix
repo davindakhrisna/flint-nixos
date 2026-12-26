@@ -85,7 +85,7 @@
             libvirt = true;
 
             # Gaming
-            gaming = false;
+            gaming = true;
             steamLocalTransfers = false;
 
             # Coding

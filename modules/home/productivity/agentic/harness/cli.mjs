@@ -3,7 +3,8 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { queryBlastRadius } from "./blast-radius.mjs";
 import { runTrajectoryEvals } from "./evals.mjs";
-import { analyzeTraceFeedback } from "./feedback.mjs";
+import { recordEvidenceRun } from "./evidence.mjs";
+import { analyzeTraceFeedback, computeTrustMetrics } from "./feedback.mjs";
 import { shapeOutput } from "./output-shaper.mjs";
 import { evaluatePostHook } from "./post-hook.mjs";
 import { evaluatePreHook } from "./pre-hook.mjs";
@@ -18,6 +19,7 @@ import {
 } from "./state.mjs";
 import { evaluateStopHook } from "./stop-hook.mjs";
 import { listTools, pruneTools, runTool, saveTool } from "./tools.mjs";
+import { startTui } from "./tui.mjs";
 
 function readStdin() {
 	try {
@@ -41,6 +43,39 @@ function writeJson(obj) {
 	process.stdout.write(`${JSON.stringify(obj)}\n`);
 }
 
+function tailSnippet(text, maxChars) {
+	if (!text || maxChars <= 0) return "";
+	const raw = String(text);
+	const window = raw.length > maxChars * 8 ? raw.slice(-maxChars * 8) : raw;
+	const clean = window.replace(/\s+/g, " ").trim();
+	const chars = Array.from(clean);
+	return chars.length > maxChars ? chars.slice(-maxChars).join("") : clean;
+}
+
+function extractEvidenceOutput(res, combined, exitCode) {
+	const limit = 220;
+	if (exitCode !== 0) {
+		const errPart = [
+			res.error ? String(res.error.message ?? res.error) : "",
+			res.stderr,
+		]
+			.filter(Boolean)
+			.join(" ")
+			.trim();
+		const outPart = String(res.stdout ?? "").trim();
+		if (errPart && outPart) {
+			const errTail = tailSnippet(errPart, 110);
+			const outTail = tailSnippet(
+				outPart,
+				Math.max(40, limit - 3 - Array.from(errTail).length),
+			);
+			return `${errTail} | ${outTail}`;
+		}
+		if (errPart) return tailSnippet(errPart, limit);
+	}
+	return tailSnippet(combined, limit);
+}
+
 function handleShapedRun(args) {
 	const sepIdx = args.indexOf("--");
 	const cmdParts = sepIdx >= 0 ? args.slice(sepIdx + 1) : args;
@@ -55,7 +90,53 @@ function handleShapedRun(args) {
 		encoding: "utf8",
 		maxBuffer: 16 * 1024 * 1024,
 	});
-	const combined = [res.stdout, res.stderr].filter(Boolean).join("");
+	const errText = res.error
+		? `${String(res.error.message ?? res.error)}\n`
+		: "";
+	const combined = [res.stdout, res.stderr, errText].filter(Boolean).join("");
+	const exitCode = res.error
+		? res.status || 1
+		: (res.status ?? (res.signal ? 128 : 0));
+	const rawSession =
+		process.env.FLINT_HARNESS_SESSION ||
+		process.env.ANTIGRAVITY_CONVERSATION_ID ||
+		process.env.OPENCODE_SESSION_ID ||
+		"";
+	const sessionId = resolveSessionId(rawSession, process.cwd());
+	const session = loadSession(sessionId);
+	const envHarness =
+		process.env.FLINT_HARNESS_NAME === "agy" ||
+		process.env.FLINT_HARNESS_NAME === "opencode" ||
+		process.env.FLINT_HARNESS_NAME === "cli"
+			? process.env.FLINT_HARNESS_NAME
+			: "";
+	const harness =
+		envHarness ||
+		(process.env.ANTIGRAVITY_CONVERSATION_ID
+			? "agy"
+			: process.env.OPENCODE_SESSION_ID || process.env.OPENCODE
+				? "opencode"
+				: rawSession
+					? session.lastHarness || "cli"
+					: "cli");
+	const recorded = recordEvidenceRun(session, {
+		cmd,
+		exitCode,
+		output: extractEvidenceOutput(res, combined, exitCode),
+		harness,
+		cwd: process.cwd(),
+	});
+	if (recorded) {
+		saveSession(session);
+		logTrace({
+			phase: "evidence",
+			harness,
+			sessionId,
+			cmd: recorded.cmd,
+			exitCode: recorded.exitCode,
+			ok: recorded.ok,
+		});
+	}
 	if (combined) {
 		const shaped = shapeOutput(combined, {
 			cwd: process.cwd(),
@@ -64,14 +145,16 @@ function handleShapedRun(args) {
 		});
 		logTrace({
 			phase: "shaped-run",
+			harness,
+			sessionId,
 			rawBytes: shaped.rawBytes,
 			shapedBytes: shaped.shapedBytes,
 			truncated: shaped.truncated,
-			exitCode: res.status ?? 0,
+			exitCode,
 		});
 		process.stdout.write(`${shaped.text}\n`);
 	}
-	process.exit(res.status ?? (res.signal ? 128 : 0));
+	process.exit(exitCode);
 }
 
 const FLINT_GUIDE = [
@@ -89,13 +172,15 @@ const FLINT_GUIDE = [
 	"   - `/speculate <N> <task>` — Best-of-N parallel git worktrees for hard tasks or when offered by Doom-Loop Breaker.",
 	"   - `/harness-eval --llm` — LLM transcript replay for failed fixtures (deterministic eval runs 0-token in `./scripts/check.sh`).",
 	"",
-	"4. Periodic review:",
+	"4. Periodic review & dashboard:",
+	"   - `flint-harness` (or `flint-harness tui`) — interactive TUI for Trust metrics, Sessions, Traces, Evals/Failures, and Config/Tools.",
+	"   - `flint-harness trust` — JSON trust metrics summary (evidence coverage, pass rate, review catch rate, harness split).",
 	"   - `/harness-feedback` (or `--analyze`) — review recorded failure traces and proposed guardrails.",
 	"",
 	"5. Per-ecosystem config:",
 	"   - Add MCP servers: `~/.config/flint-harness/mcp-servers.json` (shared by AGY & OpenCode), project `.mcp.json`/`.flint-harness/mcp-servers.json`, or `FLINT_HARNESS_MCP_SERVERS` (inline JSON or file path).",
 	"   - Optional project smoke checks: `.flint-verify.json` at repo root.",
-	"   - Commands: `/flint`, `/verify-loop`, `/flint-reviewer`, `/speculate`, `/blast-radius`, `/harness-eval`, `/harness-feedback`.",
+	"   - Commands: `/flint`, `/flint-mode`, `/how`, `/show-me-your-work`, `/create-verification-skill`, `/interrogate`, `/verify-loop`, `/flint-reviewer`, `/speculate`, `/blast-radius`, `/harness-eval`, `/harness-feedback`.",
 ].join("\n");
 
 function handleLoopCommand(args) {
@@ -230,6 +315,20 @@ function handleToolCommand(args) {
 async function main() {
 	const [cmd, ...args] = process.argv.slice(2);
 
+	if (!cmd && process.stdout.isTTY && process.stdin.isTTY) {
+		await startTui({ cwd: process.cwd() });
+		return;
+	}
+
+	if (cmd === "tui") {
+		if (!process.stdout.isTTY || !process.stdin.isTTY) {
+			console.error("flint-harness tui requires an interactive TTY.");
+			process.exit(2);
+		}
+		await startTui({ cwd: process.cwd() });
+		return;
+	}
+
 	if (cmd === "run") {
 		handleShapedRun(args);
 		return;
@@ -244,7 +343,7 @@ async function main() {
 
 	if (cmd === "agy-post") {
 		const payload = readJsonStdin();
-		const res = await evaluatePostHook(payload);
+		const res = await evaluatePostHook(payload, { harness: "agy" });
 		if (!res.ok && res.message) {
 			writeJson({ overwriteResult: res.message });
 		} else if (Array.isArray(res.notes) && res.notes.length > 0) {
@@ -276,7 +375,7 @@ async function main() {
 
 	if (cmd === "opencode-post") {
 		const payload = readJsonStdin();
-		writeJson(await evaluatePostHook(payload));
+		writeJson(await evaluatePostHook(payload, { harness: "opencode" }));
 		return;
 	}
 
@@ -368,13 +467,18 @@ async function main() {
 		return;
 	}
 
+	if (cmd === "trust") {
+		writeJson(computeTrustMetrics());
+		return;
+	}
+
 	if (cmd === "guide") {
 		process.stdout.write(`${FLINT_GUIDE}\n`);
 		return;
 	}
 
 	console.error(
-		"Usage: flint-harness <run|loop|guide|blast-radius|tool|speculate|eval|feedback|shape|agy-pre|agy-post|agy-stop|opencode-pre|opencode-post|opencode-stop>",
+		"Usage: flint-harness [tui] | <run|loop|trust|guide|blast-radius|tool|speculate|eval|feedback|shape|agy-pre|agy-post|agy-stop|opencode-pre|opencode-post|opencode-stop>",
 	);
 	process.exit(2);
 }

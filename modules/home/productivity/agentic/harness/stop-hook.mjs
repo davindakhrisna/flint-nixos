@@ -1,6 +1,10 @@
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import {
+	evaluateEvidenceStatus,
+	formatEvidenceForReviewer,
+} from "./evidence.mjs";
 import { shapeOutput } from "./output-shaper.mjs";
 import {
 	captureFailureFixture,
@@ -313,6 +317,7 @@ function runFreshAdversarialReview({
 	cwd,
 	spec,
 	diff,
+	evidence = "",
 	model,
 	provider,
 	effort,
@@ -324,16 +329,19 @@ function runFreshAdversarialReview({
 		diff.length > 24000 ? `${diff.slice(0, 24000)}\n...[diff truncated]` : diff;
 	const reviewPrompt = [
 		"You are a zero-history adversarial code reviewer. You have NO sunk-cost attachment to this patch.",
-		"Inspect ONLY the spec and git diff below for:",
+		"Inspect ONLY the spec, recorded runtime evidence, and git diff below for:",
 		"1. Potential bugs & logic errors",
 		"2. Edge cases / where this can break at runtime",
 		"3. Performance bottlenecks / resource leaks",
 		"4. Quick fixes / hacks / linter suppressions",
 		"5. Unrequested comments or markdown bloat",
+		"6. Runtime proof sufficiency: verify whether the recorded verification commands actually exercise and prove the changed behavior (not just syntax/compile) — flag if missing or weak",
 		'If there are NO concrete issues, reply ONLY with: "PASS"',
 		"Otherwise list concrete, minimal findings with file:line.",
 		"",
 		`ORIGINAL SPEC:\n${spec || "(not provided; infer intent from diff)"}`,
+		"",
+		`RECORDED RUNTIME EVIDENCE:\n${evidence || "(none recorded)"}`,
 		"",
 		`GIT DIFF:\n${clippedDiff}`,
 	].join("\n");
@@ -416,6 +424,31 @@ export function evaluateStopHook(input, opts = {}) {
 					: null;
 
 	if (effectiveLoop === false) {
+		const ev = evaluateEvidenceStatus(session);
+		if (!opts.dryRun) {
+			logTrace({
+				phase: "stop",
+				harness,
+				sessionId,
+				model: activeModel,
+				loopState: "off",
+				round: 0,
+				checksRun: 0,
+				failedChecks: 0,
+				reviewRan: false,
+				reviewSkipped: true,
+				reviewIssues: false,
+				evidenceMissing: !ev.hasFreshPass,
+				evidenceCount: ev.runsCount,
+				evidencePassed: ev.hasFreshPass,
+			});
+		}
+		if (!ev.hasFreshPass) {
+			return {
+				decision: "allow",
+				note: `No passing verification command recorded since last edit (${ev.summary}).`,
+			};
+		}
 		return { decision: "allow" };
 	}
 
@@ -443,6 +476,7 @@ export function evaluateStopHook(input, opts = {}) {
 
 	session.rounds += 1;
 	const { checks, hasTests, hasFeatureMap } = detectProjectChecks(cwd);
+	const evidenceStatus = evaluateEvidenceStatus(session);
 	const failedChecks = [];
 
 	if (!opts.skipExec) {
@@ -459,18 +493,21 @@ export function evaluateStopHook(input, opts = {}) {
 		}
 	}
 
+	const evidenceMissing = !evidenceStatus.hasFreshPass;
+
 	// 3. Fresh-context adversarial review (only when deterministic checks pass)
 	let reviewFindings = "";
 	let reviewRan = false;
 	let reviewSkipped = false;
 	let reviewError = "";
-	if (failedChecks.length === 0 && !opts.skipReview) {
+	if (failedChecks.length === 0 && !evidenceMissing && !opts.skipReview) {
 		const diff = getGitDiff(cwd, session.editedFiles);
 		const review = runFreshAdversarialReview({
 			harness,
 			cwd,
 			spec: activeSpec,
 			diff,
+			evidence: formatEvidenceForReviewer(session),
 			model: activeModel,
 			provider: input.provider ?? session.parentProvider,
 			effort: config.reviewerEffort,
@@ -491,6 +528,16 @@ export function evaluateStopHook(input, opts = {}) {
 	if (failedChecks.length > 0) {
 		issues.push(
 			`Deterministic verifiers failed:\n${failedChecks.join("\n\n")}`,
+		);
+	}
+	if (evidenceMissing) {
+		const detail = evidenceStatus.latestFail
+			? `Latest verification failed: ${evidenceStatus.summary}.`
+			: evidenceStatus.stalePass
+				? `Previous verification is stale: ${evidenceStatus.summary}.`
+				: "No passing verification command was run after the latest code edit.";
+		issues.push(
+			`Missing runtime verification evidence: ${detail} Run a real test/build/check/smoke/e2e command (or a \`.flint-verify.json\` runtimeCheck) and confirm exit code 0 before stopping.`,
 		);
 	}
 	if (reviewFindings) {
@@ -517,6 +564,9 @@ export function evaluateStopHook(input, opts = {}) {
 		round: session.rounds,
 		checksRun: opts.skipExec ? 0 : checks.length,
 		failedChecks: failedChecks.length,
+		evidenceMissing,
+		evidenceCount: evidenceStatus.runsCount,
+		evidencePassed: !evidenceMissing,
 		reviewRan,
 		reviewSkipped,
 		...(reviewError ? { reviewError } : {}),
@@ -529,11 +579,16 @@ export function evaluateStopHook(input, opts = {}) {
 		saveSession(session);
 		logTrace({
 			phase: "stop",
+			harness,
 			sessionId,
 			model: activeModel,
+			loopState: "on",
 			round: session.rounds,
 			checksRun: stopSummary.checksRun,
 			failedChecks: failedChecks.length,
+			evidenceMissing,
+			evidenceCount: evidenceStatus.runsCount,
+			evidencePassed: !evidenceMissing,
 			reviewRan,
 			reviewSkipped,
 			...(reviewError ? { reviewError } : {}),

@@ -1,6 +1,12 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import {
+	evaluateEvidenceStatus,
+	isVerificationCommand,
+	recordEvidenceRun,
+} from "./evidence.mjs";
+import { computeTrustMetrics } from "./feedback.mjs";
 import { shapeOutput } from "./output-shaper.mjs";
 import { detectDisciplineWarnings, evaluatePostHook } from "./post-hook.mjs";
 import { evaluatePreHook, maybeRewriteWithRtk } from "./pre-hook.mjs";
@@ -13,6 +19,7 @@ import {
 	invokeFreshContextPrompt,
 	parseOpencodeOutput,
 } from "./stop-hook.mjs";
+import { createInitialState, renderFrame, visibleLen } from "./tui.mjs";
 
 function makeTempFile(lines) {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flint-eval-"));
@@ -38,6 +45,8 @@ export async function runTrajectoryEvals(opts = {}) {
 		loopPrompted: false,
 		rounds: 0,
 		editedFiles: [],
+		lastEditAt: 0,
+		evidenceRuns: [],
 		fileHistory: {},
 		errorCounts: {},
 		doomResetCount: 0,
@@ -549,10 +558,23 @@ export async function runTrajectoryEvals(opts = {}) {
 		ocExternalMcp.decision,
 	);
 
+	const cleanNow = Date.now();
 	const cleanSess = mkSession({
 		loopEnabled: true,
 		recommendedMissingArtifacts: true,
 		editedFiles: ["/tmp/a.ts"],
+		lastEditAt: cleanNow - 1000,
+		evidenceRuns: [
+			{
+				ts: cleanNow,
+				iso: new Date(cleanNow).toISOString(),
+				cmd: "node --test",
+				exitCode: 0,
+				ok: true,
+				harness: "agy",
+				summary: "pass",
+			},
+		],
 	});
 	const cleanRes = evaluateStopHook(
 		{ cwd: process.cwd(), terminationReason: "NO_TOOL_CALL" },
@@ -571,6 +593,237 @@ export async function runTrajectoryEvals(opts = {}) {
 			typeof cleanRes.summary === "string" &&
 			cleanSess.lastStop?.round === 1,
 	);
+
+	// 10a. Evidence gate, spoof rejection, trust metrics, and TUI rendering
+	check(
+		"evidence: recognizes real verification commands",
+		isVerificationCommand("node --test tests/app.test.mjs") &&
+			isVerificationCommand("npm test") &&
+			isVerificationCommand("nix flake check --no-build") &&
+			isVerificationCommand("./scripts/check.sh") &&
+			isVerificationCommand("echo prep && cargo test"),
+	);
+	check(
+		"evidence: rejects trivial and spoofed commands",
+		!isVerificationCommand("echo ok") &&
+			!isVerificationCommand("echo 'npm test'") &&
+			!isVerificationCommand("ls -la && pwd") &&
+			!isVerificationCommand("git status && git diff") &&
+			!isVerificationCommand('node -e "console.log(1)"') &&
+			!isVerificationCommand("npm run dev"),
+	);
+
+	const verifyDir = fs.mkdtempSync(path.join(os.tmpdir(), "flint-eval-ev-"));
+	try {
+		fs.writeFileSync(
+			path.join(verifyDir, ".flint-verify.json"),
+			JSON.stringify({
+				runtimeChecks: [{ label: "smoke", cmd: "python3", args: ["smoke.py"] }],
+			}),
+		);
+		check(
+			"evidence: recognizes .flint-verify.json runtimeChecks",
+			isVerificationCommand("python3 smoke.py", verifyDir) &&
+				!isVerificationCommand("python3 other.py", verifyDir),
+		);
+	} finally {
+		fs.rmSync(verifyDir, { recursive: true, force: true });
+	}
+
+	const unverifiedSess = mkSession({
+		loopEnabled: true,
+		editedFiles: ["/tmp/b.ts"],
+		lastEditAt: cleanNow,
+		evidenceRuns: [],
+	});
+	const unverifiedRes = evaluateStopHook(
+		{ cwd: process.cwd(), terminationReason: "NO_TOOL_CALL" },
+		{
+			config: { ...cfg, verifyLoop: "on" },
+			session: unverifiedSess,
+			dryRun: true,
+			skipExec: true,
+			skipReview: true,
+			ignoreInternalGuard: true,
+		},
+	);
+	check(
+		"stop: hard-blocks when verifyLoop=on and evidence missing",
+		unverifiedRes.decision === "continue" &&
+			/Missing runtime verification evidence/i.test(unverifiedRes.reason ?? ""),
+	);
+
+	const staleSess = mkSession({
+		loopEnabled: true,
+		editedFiles: ["/tmp/c.ts"],
+		lastEditAt: cleanNow,
+		evidenceRuns: [
+			{
+				ts: cleanNow - 5000,
+				iso: new Date(cleanNow - 5000).toISOString(),
+				cmd: "npm test",
+				exitCode: 0,
+				ok: true,
+				harness: "opencode",
+				summary: "old pass",
+			},
+		],
+	});
+	const staleRes = evaluateStopHook(
+		{ cwd: process.cwd(), terminationReason: "NO_TOOL_CALL" },
+		{
+			config: { ...cfg, verifyLoop: "on" },
+			session: staleSess,
+			dryRun: true,
+			skipExec: true,
+			skipReview: true,
+			ignoreInternalGuard: true,
+		},
+	);
+	check(
+		"stop: hard-blocks when evidence is stale after latest edit",
+		staleRes.decision === "continue" &&
+			/stale/i.test(staleRes.reason ?? "") &&
+			evaluateEvidenceStatus(staleSess).stalePass === true,
+	);
+
+	const offUnverifiedSess = mkSession({
+		loopEnabled: false,
+		editedFiles: ["/tmp/d.ts"],
+		lastEditAt: cleanNow,
+		evidenceRuns: [],
+	});
+	const offUnverifiedRes = evaluateStopHook(
+		{ cwd: process.cwd(), terminationReason: "NO_TOOL_CALL" },
+		{
+			config: { ...cfg, verifyLoop: "off" },
+			session: offUnverifiedSess,
+			dryRun: true,
+			skipExec: true,
+			skipReview: true,
+			ignoreInternalGuard: true,
+		},
+	);
+	check(
+		"stop: allows with non-blocking note when verifyLoop=off",
+		offUnverifiedRes.decision === "allow" &&
+			typeof offUnverifiedRes.note === "string",
+	);
+
+	const evSess = mkSession();
+	await evaluatePostHook(
+		{
+			toolName: "bash",
+			args: { command: "npm test" },
+			error: "1 test failed",
+			cwd: process.cwd(),
+		},
+		{
+			config: cfg,
+			session: evSess,
+			harness: "opencode",
+			dryRun: true,
+			ignoreInternalGuard: true,
+		},
+	);
+	await evaluatePostHook(
+		{
+			toolName: "run_command",
+			args: { CommandLine: "flint-harness run -- 'node --test'" },
+			cwd: process.cwd(),
+		},
+		{
+			config: cfg,
+			session: evSess,
+			harness: "agy",
+			dryRun: true,
+			ignoreInternalGuard: true,
+		},
+	);
+	check(
+		"post: records non-wrapped bash failure and skips wrapped flint-harness run",
+		evSess.evidenceRuns.length === 1 &&
+			evSess.evidenceRuns[0].ok === false &&
+			evSess.evidenceRuns[0].harness === "opencode",
+	);
+
+	recordEvidenceRun(evSess, {
+		cmd: "node --test",
+		exitCode: 0,
+		output: "all pass",
+		harness: "agy",
+		now: cleanNow,
+	});
+	check(
+		"evidence: records passing run cleanly",
+		evSess.evidenceRuns.length === 2 && evSess.evidenceRuns[1].ok === true,
+	);
+
+	const trustMetrics = computeTrustMetrics([
+		{
+			ts: "2026-12-25T10:00:00Z",
+			phase: "pre",
+			harness: "agy",
+			rule: "doom-loop-breaker",
+		},
+		{
+			ts: "2026-12-25T10:01:00Z",
+			phase: "evidence",
+			harness: "opencode",
+			ok: true,
+		},
+		{
+			ts: "2026-12-25T10:02:00Z",
+			phase: "stop",
+			harness: "opencode",
+			loopState: "on",
+			failedChecks: 0,
+			evidenceMissing: false,
+			reviewRan: true,
+			reviewIssues: true,
+		},
+		{
+			ts: "2026-12-26T10:00:00Z",
+			phase: "stop",
+			loopState: "off",
+			evidenceMissing: true,
+		},
+	]);
+	check(
+		"trust: computes metrics and harness split accurately",
+		trustMetrics.harnessCounts.agy === 1 &&
+			trustMetrics.harnessCounts.opencode === 2 &&
+			trustMetrics.harnessCounts.legacy === 1 &&
+			trustMetrics.doomLoopCount === 1 &&
+			trustMetrics.evidenceCoveragePct === 50 &&
+			trustMetrics.reviewCatchRatePct === 100 &&
+			trustMetrics.unverifiedStops === 1 &&
+			trustMetrics.verifyLoopOnPct === 50 &&
+			trustMetrics.dailyTrend.length === 2,
+	);
+
+	const tuiState = createInitialState({ cwd: process.cwd() });
+	tuiState.trust = trustMetrics;
+	tuiState.traces = [
+		{
+			ts: "2026-12-26T10:00:00Z",
+			phase: "evidence",
+			harness: "agy",
+			cmd: "node --test",
+			ok: true,
+		},
+	];
+	let tuiOk = true;
+	for (let tab = 0; tab < 5; tab++) {
+		tuiState.tab = tab;
+		const frame = renderFrame(tuiState, 90, 24);
+		const lines = frame.split("\n");
+		if (lines.length !== 24 || lines.some((l) => visibleLen(l) !== 90)) {
+			tuiOk = false;
+			break;
+		}
+	}
+	check("tui: renders exact frame dimensions across all 5 tabs", tuiOk);
 
 	// 10b. Binary/media files bypass 200-line raw read cap
 	const binDir = fs.mkdtempSync(path.join(os.tmpdir(), "flint-eval-bin-"));

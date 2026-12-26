@@ -6,6 +6,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { after, before, describe, test } from "node:test";
 import opencodePlugin from "../harness/opencode-plugin.mjs";
+import {
+	createInitialState,
+	renderFrame,
+	stripAnsi,
+	visibleLen,
+} from "../harness/tui.mjs";
 
 const CLI = path.resolve("modules/home/productivity/agentic/harness/cli.mjs");
 const PROXY = path.resolve(
@@ -476,5 +482,138 @@ describe("flint-harness CLI & OpenCode V2 plugin runtime", () => {
 		});
 		assert.equal(preRes.status, 0);
 		assert.equal(JSON.parse(preRes.stdout).decision, "deny");
+	});
+
+	test("CLI `trust` returns JSON metrics and non-TTY `tui` exits 2", () => {
+		const trustRes = spawnSync("node", [CLI, "trust"], { encoding: "utf8" });
+		assert.equal(trustRes.status, 0);
+		const parsed = JSON.parse(trustRes.stdout);
+		assert.equal(typeof parsed.totalEvents, "number");
+		assert.ok(parsed.harnessCounts && "agy" in parsed.harnessCounts);
+		assert.ok(Array.isArray(parsed.dailyTrend));
+
+		const tuiRes = spawnSync("node", [CLI, "tui"], { encoding: "utf8" });
+		assert.equal(tuiRes.status, 2);
+		assert.match(tuiRes.stderr, /TTY/);
+	});
+
+	test("TUI renderFrame handles narrow and wide terminals without border drift", () => {
+		const state = createInitialState({ cwd: process.cwd() });
+		for (const [w, h] of [
+			[50, 16],
+			[110, 32],
+		]) {
+			for (let tab = 0; tab < 5; tab++) {
+				state.tab = tab;
+				const frame = renderFrame(state, w, h);
+				const lines = frame.split("\n");
+				assert.equal(lines.length, h);
+				for (const line of lines) {
+					assert.equal(visibleLen(line), w);
+				}
+			}
+		}
+		assert.equal(stripAnsi("\x1b[32mok\x1b[0m"), "ok");
+	});
+
+	test("CLI `run` records verification evidence for agy sessions without spoiling exit code", () => {
+		const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "flint-ev-home-"));
+		try {
+			const sid = "agy-evidence-session-1";
+			const res = spawnSync(
+				"node",
+				[
+					CLI,
+					"run",
+					"--",
+					"node --check modules/home/productivity/agentic/harness/cli.mjs",
+				],
+				{
+					encoding: "utf8",
+					env: {
+						...process.env,
+						HOME: tmpHome,
+						ANTIGRAVITY_CONVERSATION_ID: sid,
+					},
+				},
+			);
+			assert.equal(res.status, 0);
+			const sessDir = path.join(tmpHome, ".cache", "flint-harness", "sessions");
+			const sessFiles = fs
+				.readdirSync(sessDir)
+				.filter((f) => f.endsWith(".json"));
+			assert.equal(sessFiles.length, 1);
+			const sess = JSON.parse(
+				fs.readFileSync(path.join(sessDir, sessFiles[0]), "utf8"),
+			);
+			assert.equal(sess.evidenceRuns.length, 1);
+			assert.equal(sess.evidenceRuns[0].harness, "agy");
+			assert.equal(sess.evidenceRuns[0].ok, true);
+
+			const failRes = spawnSync(
+				"node",
+				[
+					CLI,
+					"run",
+					"--",
+					"node --check modules/home/productivity/agentic/harness/cli.mjs && node -e \"console.log('x'.repeat(600) + ' TAIL_OUT_MARKER'); console.error('TAIL_ERR_MARKER'); process.exit(2);\"",
+				],
+				{
+					encoding: "utf8",
+					env: {
+						...process.env,
+						HOME: tmpHome,
+						ANTIGRAVITY_CONVERSATION_ID: "",
+						OPENCODE_SESSION_ID: "",
+						OPENCODE: "",
+						FLINT_HARNESS_SESSION: sid,
+						FLINT_HARNESS_NAME: "opencode",
+					},
+				},
+			);
+			assert.equal(failRes.status, 2);
+			const updated = JSON.parse(
+				fs.readFileSync(path.join(sessDir, sessFiles[0]), "utf8"),
+			);
+			assert.equal(updated.evidenceRuns.length, 2);
+			assert.equal(updated.evidenceRuns[1].ok, false);
+			assert.equal(updated.evidenceRuns[1].harness, "opencode");
+			assert.match(updated.evidenceRuns[1].summary, /TAIL_ERR_MARKER/);
+			assert.match(updated.evidenceRuns[1].summary, /TAIL_OUT_MARKER/);
+
+			const fallbackRes = spawnSync(
+				"node",
+				[
+					CLI,
+					"run",
+					"--",
+					"node --check modules/home/productivity/agentic/harness/cli.mjs",
+				],
+				{
+					encoding: "utf8",
+					cwd: process.cwd(),
+					env: {
+						...process.env,
+						HOME: tmpHome,
+						ANTIGRAVITY_CONVERSATION_ID: "",
+						OPENCODE_SESSION_ID: "",
+						FLINT_HARNESS_SESSION: "",
+						OPENCODE: "",
+					},
+				},
+			);
+			assert.equal(fallbackRes.status, 0);
+			const allSessFiles = fs
+				.readdirSync(sessDir)
+				.filter((f) => f.endsWith(".json"));
+			assert.equal(allSessFiles.length, 2);
+			const fallbackFile = allSessFiles.find((f) => f !== sessFiles[0]);
+			const fallbackSess = JSON.parse(
+				fs.readFileSync(path.join(sessDir, fallbackFile), "utf8"),
+			);
+			assert.equal(fallbackSess.evidenceRuns[0].harness, "cli");
+		} finally {
+			fs.rmSync(tmpHome, { recursive: true, force: true });
+		}
 	});
 });

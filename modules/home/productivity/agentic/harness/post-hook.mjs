@@ -4,6 +4,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { promisify } from "node:util";
 import { formatBlastRadiusHint } from "./blast-radius.mjs";
+import {
+	extractCommand,
+	recordEvidenceRun,
+	unwrapFlintRunCommand,
+} from "./evidence.mjs";
 import { shapeOutput } from "./output-shaper.mjs";
 import {
 	captureFailureFixture,
@@ -26,6 +31,7 @@ const WRITE_TOOLS = new Set([
 	"replace_file_content",
 	"multi_replace_file_content",
 ]);
+const BASH_TOOLS = new Set(["bash", "run_command", "shell"]);
 
 function isRegularFile(filePath) {
 	try {
@@ -237,6 +243,12 @@ export async function evaluatePostHook(input, opts = {}) {
 
 	const config = opts.config ?? loadConfig();
 	const cwd = input.cwd ?? process.cwd();
+	const harness =
+		opts.harness ??
+		input.harness ??
+		(process.env.OPENCODE_SESSION_ID || process.env.OPENCODE
+			? "opencode"
+			: "agy");
 	const toolName = String(
 		input.toolName ?? input.toolCall?.name ?? input.tool_name ?? "",
 	);
@@ -246,6 +258,43 @@ export async function evaluatePostHook(input, opts = {}) {
 		cwd,
 	);
 	const session = opts.session ?? loadSession(sessionId);
+
+	if (BASH_TOOLS.has(toolName)) {
+		const cmd = extractCommand(args);
+		const unwrapped = unwrapFlintRunCommand(cmd);
+		if (cmd && !unwrapped.wrapped) {
+			const exitCode =
+				typeof input.exitCode === "number"
+					? input.exitCode
+					: input.error
+						? 1
+						: 0;
+			const output =
+				typeof input.output === "string"
+					? input.output
+					: input.error
+						? String(input.error)
+						: "";
+			const recorded = recordEvidenceRun(session, {
+				cmd,
+				exitCode,
+				output,
+				harness,
+				cwd,
+			});
+			if (recorded && !opts.dryRun) {
+				saveSession(session);
+				logTrace({
+					phase: "evidence",
+					harness,
+					sessionId,
+					cmd: recorded.cmd,
+					exitCode: recorded.exitCode,
+					ok: recorded.ok,
+				});
+			}
+		}
+	}
 
 	// Track repeated command/tool errors for doom-loop detection (ignore user-cancelled prompts)
 	if (
@@ -259,7 +308,14 @@ export async function evaluatePostHook(input, opts = {}) {
 		const count = session.errorCounts[sig];
 		if (!opts.dryRun) {
 			saveSession(session);
-			logTrace({ phase: "post", sessionId, tool: toolName, error: sig, count });
+			logTrace({
+				phase: "post",
+				harness,
+				sessionId,
+				tool: toolName,
+				error: sig,
+				count,
+			});
 		}
 		if (count >= config.doomLoopErrorThreshold) {
 			session.errorCounts[sig] = 0;
@@ -304,6 +360,7 @@ export async function evaluatePostHook(input, opts = {}) {
 		if (!session.editedFiles.includes(abs)) {
 			session.editedFiles.push(abs);
 		}
+		session.lastEditAt = Date.now();
 		const contentHash = crypto
 			.createHash("sha256")
 			.update(fs.readFileSync(abs))
@@ -340,6 +397,7 @@ export async function evaluatePostHook(input, opts = {}) {
 			if (!opts.dryRun) {
 				logTrace({
 					phase: "post-edit",
+					harness,
 					sessionId,
 					file: path.relative(cwd, abs),
 					ok: false,
@@ -351,6 +409,7 @@ export async function evaluatePostHook(input, opts = {}) {
 			if (!opts.dryRun) {
 				logTrace({
 					phase: "post-edit",
+					harness,
 					sessionId,
 					file: path.relative(cwd, abs),
 					ok: true,

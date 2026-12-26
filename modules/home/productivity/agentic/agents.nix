@@ -19,6 +19,14 @@
       "obra/superpowers@test-driven-development"
       "obra/superpowers@verification-before-completion"
       "vercel-labs/agent-skills@vercel-composition-patterns"
+      "backnotprop/pstack@architect"
+      "backnotprop/pstack@why"
+      "backnotprop/pstack@unslop"
+      "backnotprop/pstack@in-your-own-words"
+      "backnotprop/pstack@sharpen"
+      "backnotprop/pstack@reframe"
+      "backnotprop/pstack@correct"
+      "backnotprop/pstack@reflect"
     ];
 
     skillsInstallCommands =

@@ -89,6 +89,8 @@ export function loadSession(sessionId) {
 		loopPrompted: false,
 		rounds: 0,
 		editedFiles: [],
+		lastEditAt: 0,
+		evidenceRuns: [],
 		fileHistory: {},
 		errorCounts: {},
 		doomResetCount: 0,
@@ -99,6 +101,81 @@ export function loadSession(sessionId) {
 		parentProvider: "",
 		updatedAt: Date.now(),
 	};
+}
+
+export function listSessions(opts = {}) {
+	if (!fs.existsSync(PATHS.sessionsDir)) return [];
+	const sessions = [];
+	for (const file of fs.readdirSync(PATHS.sessionsDir)) {
+		if (!file.endsWith(".json")) continue;
+		try {
+			const raw = JSON.parse(
+				fs.readFileSync(path.join(PATHS.sessionsDir, file), "utf8"),
+			);
+			if (raw && typeof raw === "object" && raw.id) {
+				sessions.push(raw);
+			}
+		} catch {
+			// Skip unreadable session file
+		}
+	}
+	sessions.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+	return typeof opts.limit === "number"
+		? sessions.slice(0, opts.limit)
+		: sessions;
+}
+
+export function pruneOldSessions(maxAgeDays = 14) {
+	if (!fs.existsSync(PATHS.sessionsDir)) return { removed: 0, files: [] };
+	const cutoff = Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
+	const removed = [];
+	for (const file of fs.readdirSync(PATHS.sessionsDir)) {
+		if (!file.endsWith(".json")) continue;
+		const full = path.join(PATHS.sessionsDir, file);
+		try {
+			const stat = fs.statSync(full);
+			const parsed = JSON.parse(fs.readFileSync(full, "utf8"));
+			const ts =
+				typeof parsed.updatedAt === "number" ? parsed.updatedAt : stat.mtimeMs;
+			if (ts < cutoff) {
+				fs.rmSync(full, { force: true });
+				removed.push(file);
+			}
+		} catch {
+			// Skip malformed session file
+		}
+	}
+	return { removed: removed.length, files: removed };
+}
+
+export function listFailureFixtures() {
+	if (!fs.existsSync(PATHS.evalsDir)) return [];
+	const items = [];
+	for (const file of fs.readdirSync(PATHS.evalsDir)) {
+		if (!file.endsWith(".json")) continue;
+		const full = path.join(PATHS.evalsDir, file);
+		try {
+			const data = JSON.parse(fs.readFileSync(full, "utf8"));
+			items.push({ file, path: full, ...data });
+		} catch {
+			// Skip malformed fixture
+		}
+	}
+	items.sort((a, b) =>
+		String(b.capturedAt ?? "").localeCompare(String(a.capturedAt ?? "")),
+	);
+	return items;
+}
+
+export function deleteFailureFixture(fileName) {
+	const safe = path.basename(String(fileName ?? ""));
+	if (!safe.endsWith(".json") || safe !== fileName) {
+		throw new Error(`Invalid fixture filename: ${fileName}`);
+	}
+	const full = path.join(PATHS.evalsDir, safe);
+	if (!fs.existsSync(full)) return false;
+	fs.rmSync(full, { force: true });
+	return true;
 }
 
 export function saveSession(session) {

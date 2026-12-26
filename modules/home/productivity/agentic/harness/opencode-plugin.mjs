@@ -238,8 +238,15 @@ export default {
 				const res = await callHarness("opencode-post", {
 					toolName: event.tool,
 					args: event.input,
+					harness: "opencode",
 					cwd: locationDir,
 					sessionId: event.sessionID,
+					exitCode: isError
+						? 1
+						: typeof event.result?.exitCode === "number"
+							? event.result.exitCode
+							: 0,
+					output: rawText.slice(0, 400),
 					error: isError ? rawText.slice(0, 300) : undefined,
 				});
 
